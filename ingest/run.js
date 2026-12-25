@@ -11,20 +11,27 @@ import { neon } from '@neondatabase/serverless';
 import { writeGraph } from '../lib/db-write.js';
 import { queryTitles } from './wiki.js';
 import {
-  parseInfobox, familyFromInfobox, leadSection, stripRefs, extractLinks, imageCandidates,
-  imageRecord, funFactFromWikitext, slugify, typeFromDescription, normalizeTitle,
+  parseInfobox, familyFromInfobox, leadSection, stripRefs, extractLinks, infoboxImage, inlineImagesOf, isPicture,
+  imageRecord, funFactFromWikitext, slugify, typeFromDescription, typeFromCategories, parentsFromCategories,
+  isNameIndex, normalizeTitle,
 } from './parse.js';
 import { SEEDS } from './seeds.js';
-import { computeChronology } from '../public/js/model.js';
+import { computeChronology, familyOf } from '../public/js/model.js';
 import { databaseUrl } from '../lib/env.js';
 import { toApiGraph } from '../lib/graph.js';
 
 const args = process.argv.slice(2);
 const outPath = args.includes('--out') ? args[args.indexOf('--out') + 1] : null;
 const writeDb = !args.includes('--no-db');
+const force = args.includes('--force'); // replace the database even if the graph shrank a lot
 const MAX_EXPANSION = 220;
+// Wikipedias asked for a lead image when the English article has no free one.
+const IMAGE_WIKIS = ['de', 'fr', 'it', 'es', 'el', 'nl'];
 
-const report = { missing: [], disambiguation: [], duplicates: [], expanded: [], skippedExpansion: 0, noImage: [] };
+const report = {
+  missing: [], disambiguation: [], duplicates: [], redirected: [], nameIndexes: [], expanded: [], overCap: [],
+  skippedExpansion: 0, linkedOneWay: [], isolated: [], noImage: [],
+};
 const log = (...a) => console.log(...a);
 
 // 1. Resolve seed titles to canonical pages -------------------------------
@@ -38,6 +45,7 @@ for (const seed of SEEDS) {
   if (!page || page.missing || page.invalid) { report.missing.push(seed.title); continue; }
   if (page.pageprops && 'disambiguation' in page.pageprops) { report.disambiguation.push(seed.title); continue; }
   if (nodes.has(page.title)) { report.duplicates.push(seed.title); continue; }
+  if (page.title !== seed.title) report.redirected.push(`${seed.title} -> ${page.title}`);
   nodes.set(page.title, { title: page.title, type: seed.type, type_source: 'seed', description: page.description ?? null });
 }
 log(`  ${nodes.size} resolved; missing ${report.missing.length}, disambiguation ${report.disambiguation.length}`);
@@ -56,30 +64,55 @@ async function fetchWikitext(titles) {
 }
 log('Fetching wikitext…');
 await fetchWikitext([...nodes.keys()]);
+dropNameIndexes();
+
+// A page about a name shared by several people is not a figure.
+function dropNameIndexes() {
+  for (const n of [...nodes.values()]) {
+    if (!isNameIndex(n.wikitext, n.description)) continue;
+    nodes.delete(n.title);
+    report.nameIndexes.push(n.title);
+  }
+}
 
 // 3. One-hop expansion via infobox family links ---------------------------
-const familyTargets = new Set();
+const mentions = new Map(); // linked title -> how many infoboxes name it
 for (const n of nodes.values()) {
-  for (const f of familyFromInfobox(parseInfobox(n.wikitext || ''))) familyTargets.add(f.target);
+  for (const target of new Set(familyFromInfobox(parseInfobox(n.wikitext || '')).map((f) => f.target))) {
+    mentions.set(target, (mentions.get(target) || 0) + 1);
+  }
 }
-const unknown = [...familyTargets].filter((t) => !nodes.has(t));
+const unknown = [...mentions.keys()].filter((t) => !nodes.has(t));
 log(`Expanding via ${unknown.length} infobox family links…`);
 const expRes = await queryTitles(unknown, { prop: 'info|pageprops|description', ppprop: 'disambiguation' });
-const newTitles = [];
+const eligible = new Map(); // canonical title -> { description, type, weight }
 for (const t of unknown) {
-  const canonical = expRes.resolved.get(t);
-  const page = expRes.pages.get(canonical);
-  if (!page || page.missing || nodes.has(page.title) || newTitles.includes(page.title)) continue;
+  const page = expRes.pages.get(expRes.resolved.get(t));
+  if (!page || page.missing || nodes.has(page.title)) continue;
   if (page.pageprops && 'disambiguation' in page.pageprops) continue;
   const type = typeFromDescription(page.description);
   if (!type) { report.skippedExpansion++; continue; }
-  if (newTitles.length >= MAX_EXPANSION) break;
-  newTitles.push(page.title);
-  nodes.set(page.title, { title: page.title, type, type_source: 'description', description: page.description });
-  report.expanded.push(`${page.title} [${type}] — "${page.description}"`);
+  const prev = eligible.get(page.title);
+  eligible.set(page.title, { description: page.description, type, weight: (prev?.weight || 0) + mentions.get(t) });
 }
-log(`  added ${newTitles.length}`);
-if (newTitles.length) await fetchWikitext(newTitles);
+// Most-mentioned relatives first, so the cap drops the least connected ones.
+const ranked = [...eligible].sort((a, b) => b[1].weight - a[1].weight || (a[0] < b[0] ? -1 : 1));
+report.overCap = ranked.slice(MAX_EXPANSION).map(([title]) => title);
+for (const [title, e] of ranked.slice(0, MAX_EXPANSION)) {
+  nodes.set(title, { title, type: e.type, type_source: 'description', description: e.description });
+}
+await fetchWikitext(ranked.slice(0, MAX_EXPANSION).map(([title]) => title));
+dropNameIndexes();
+for (const [title] of ranked) {
+  const n = nodes.get(title);
+  if (!n) continue;
+  if (n.type === 'figure') {
+    const type = typeFromCategories(n.wikitext);
+    if (type) Object.assign(n, { type, type_source: 'category' });
+  }
+  report.expanded.push(`${title} [${n.type}, ${n.type_source}] — "${n.description}"`);
+}
+log(`  added ${report.expanded.length}, over the cap ${report.overCap.length}, name indexes dropped ${report.nameIndexes.length}`);
 
 // 4. Lead extracts + page images --------------------------------------------
 log('Fetching lead extracts and page images…');
@@ -119,7 +152,7 @@ const addEdge = (s, t, rel, provenance) => {
   const key = `${s}\u0000${t}\u0000${rel}`;
   if (!edgeMap.has(key)) edgeMap.set(key, { s, t, rel, provenance });
 };
-const isEvent = (title) => nodes.get(title)?.type === 'event';
+const isEvent = (title) => familyOf(nodes.get(title)) === 'event'; // events, bands and objects
 const leadLinks = new Map();
 for (const n of nodes.values()) {
   const text = n.wikitext || '';
@@ -130,6 +163,13 @@ for (const n of nodes.values()) {
     const prov = `infobox:${f.param}@${n.title}`;
     if (f.rel === 'parent') f.dir === 'in' ? addEdge(other, n.title, 'parent', prov) : addEdge(n.title, other, 'parent', prov);
     else addEdge(n.title, other, f.rel, prov);
+  }
+  // No parents in an infobox: Wikipedia still files the page under "Children of X".
+  if (!isEvent(n.title) && ![...edgeMap.values()].some((e) => e.rel === 'parent' && e.t === n.title)) {
+    for (const p of parentsFromCategories(text)) {
+      const parent = resolve(p);
+      if (parent && !isEvent(parent)) addEdge(parent, n.title, 'parent', `category:Children of ${p}@${n.title}`);
+    }
   }
   const links = new Set(extractLinks(leadSection(stripRefs(text))).map(resolve).filter(Boolean));
   links.delete(n.title);
@@ -149,34 +189,59 @@ for (const [title, links] of leadLinks) {
     }
   }
 }
-log(`  ${edgeMap.size} edges`);
+// A figure nobody links back to would float alone. Use the links in its own lead.
+const linked = new Set([...edgeMap.values()].flatMap((e) => [e.s, e.t]));
+for (const [title, links] of leadLinks) {
+  if (linked.has(title)) continue;
+  for (const other of [...links].slice(0, 6)) addEdge(title, other, 'associated', `lead-link@${title}`);
+  (links.size ? report.linkedOneWay : report.isolated).push(title);
+}
+log(`  ${edgeMap.size} edges; ${report.isolated.length} figures without any connection`);
 
-// 8. Images: first public-domain candidate per page --------------------------
+// 8. Images: the article's lead image, then inline images that name the figure,
+//    then the lead image other Wikipedias use. Public domain or CC0 only.
 log('Checking image licences on Commons…');
-const candidates = new Map();
-for (const n of nodes.values()) {
-  const list = [n.pageimage, ...imageCandidates(n.wikitext || '')].filter(Boolean);
-  candidates.set(n.title, [...new Set(list)].slice(0, 6));
+const fileRecord = new Map(); // file -> record, or null when unusable
+async function checkFiles(files) {
+  const todo = [...new Set(files)].filter((f) => !fileRecord.has(f));
+  const info = await queryTitles(todo, {
+    prop: 'imageinfo',
+    iiprop: 'url|extmetadata|size',
+    iiurlwidth: '500',
+    iiextmetadatafilter: 'License|LicenseShortName|Artist|DateTimeOriginal|Credit|ObjectName|ImageDescription',
+  });
+  for (const f of todo) {
+    const rec = imageRecord(info.pages.get(info.resolved.get(f)));
+    fileRecord.set(f, rec && rec.width >= 240 ? rec : null);
+  }
 }
-const allFiles = [...new Set([...candidates.values()].flat())];
-const info = await queryTitles(allFiles, {
-  prop: 'imageinfo',
-  iiprop: 'url|extmetadata|size',
-  iiurlwidth: '500',
-  iiextmetadatafilter: 'License|LicenseShortName|Artist|DateTimeOriginal|Credit|ObjectName|ImageDescription',
-});
-const fileRecord = new Map();
-for (const f of allFiles) {
-  const page = info.pages.get(info.resolved.get(f));
-  const rec = imageRecord(page);
-  if (rec && rec.width >= 240) fileRecord.set(f, rec);
+const candidates = new Map([...nodes.values()].map((n) => [n.title, [...new Set(
+  [isPicture(n.pageimage) ? n.pageimage : null, infoboxImage(n.wikitext || ''), ...inlineImagesOf(n.wikitext || '', n.title).slice(0, 10)].filter(Boolean),
+)]]));
+await checkFiles([...candidates.values()].flat());
+const pickImages = () => {
+  for (const n of nodes.values()) n.image ??= fileRecord.get(candidates.get(n.title).find((c) => fileRecord.get(c))) ?? null;
+  return titles.filter((t) => !nodes.get(t).image);
+};
+let without = pickImages();
+log(`  ${titles.length - without.length}/${titles.length} from the English article`);
+for (const wiki of IMAGE_WIKIS) {
+  const links = await queryTitles(without, { prop: 'langlinks', lllang: wiki, lllimit: 'max' });
+  const local = new Map(); // local title -> English title
+  for (const p of links.pages.values()) if (p.langlinks?.[0]) local.set(p.langlinks[0].title, p.title);
+  const leads = await queryTitles([...local.keys()], { prop: 'pageimages', piprop: 'name', pilimit: '50', pilicense: 'any' }, 50, wiki);
+  for (const [localTitle, english] of local) {
+    const file = leads.pages.get(leads.resolved.get(localTitle))?.pageimage;
+    const f = file ? `File:${normalizeTitle(file)}` : null;
+    if (isPicture(f)) candidates.get(english)?.push(f);
+  }
+  await checkFiles(without.flatMap((t) => candidates.get(t)));
+  const before = without.length;
+  without = pickImages();
+  log(`  ${wiki}: +${before - without.length}`);
 }
-for (const n of nodes.values()) {
-  const f = candidates.get(n.title).find((c) => fileRecord.has(c));
-  n.image = f ? fileRecord.get(f) : null;
-  if (!n.image) report.noImage.push(n.title);
-}
-log(`  ${titles.length - report.noImage.length}/${titles.length} nodes have a public-domain image`);
+report.noImage = without;
+log(`  ${titles.length - without.length}/${titles.length} nodes have a public-domain image`);
 
 // 8b. Dutch: the same article on nl.wikipedia, reached through the English
 //     article's interlanguage link. Dutch text is Dutch Wikipedia's own text;
@@ -247,7 +312,7 @@ if (outPath) {
 // 10. Write to Postgres in one transaction (Neon HTTPS driver) ---------------
 if (writeDb) {
   log('Writing to Postgres…');
-  await writeGraph(neon(databaseUrl()), graph, i18nRows(graph.nodes), report, SEEDS.length);
+  await writeGraph(neon(databaseUrl()), graph, i18nRows(graph.nodes), report, SEEDS.length, { force });
   log('  committed');
 }
 

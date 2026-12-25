@@ -8,7 +8,7 @@ export const FAMILIES = {
   divine: { label: 'Gods', order: 0 },
   mortal: { label: 'Mortals', order: 1 },
   monster: { label: 'Monsters', order: 2 },
-  event: { label: 'Events', order: 3 },
+  event: { label: 'Stories', order: 3 },
   other: { label: 'Unclassified', order: 4 },
 };
 
@@ -21,6 +21,8 @@ export const NODE_TYPES = {
   mortal: { label: 'Mortal', family: 'mortal', order: 5 },
   creature: { label: 'Creature', family: 'monster', order: 6 },
   event: { label: 'Event', family: 'event', order: 7 },
+  group: { label: 'Band', family: 'event', order: 7.1 },
+  object: { label: 'Object', family: 'event', order: 7.2 },
   // Reached by expansion, but Wikipedia's short description does not say what
   // kind of figure it is. Drawn in neutral grey rather than given a guessed hue.
   figure: { label: 'Figure', family: 'other', order: 8 },
@@ -175,4 +177,15 @@ export function computeChronology(nodes, edges, { iterations = 800 } = {}) {
   const min = Math.min(...best.map((id) => g.get(id)));
   for (const id of best) result.set(id, Math.round((g.get(id) - min) * 10) / 10);
   return result;
+}
+
+// Wikipedia's plain-text extracts drop pronunciation markup and leave its
+// scaffolding behind: "Zeus (, Ancient Greek", "Odysseus (US also; Ancient", "Aeson ()".
+// Removes those orphaned labels and punctuation; the sentence itself is untouched.
+export function tidyExtract(text) {
+  return text
+    .replace(/\(\s*(?:(?:(?:US|UK|or|and|also)\s*)*[,;]\s*)+/g, '(')
+    .replace(/\(\s+/g, '(')
+    .replace(/\s*\(\s*\)/g, '')
+    .replace(/[ \t]+([,.;])/g, '$1');
 }

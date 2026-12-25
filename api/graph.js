@@ -9,7 +9,9 @@ export default async function handler(req, res) {
   }
   try {
     const graph = await loadGraph(neon(url));
-    res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+    // The data only changes when the ingest runs, and a deploy after it clears the
+    // edge cache. Long revalidation spares visitors the database's cold start.
+    res.setHeader('Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=2592000');
     res.status(200).json(graph);
   } catch (err) {
     console.error('graph query failed', err.message);

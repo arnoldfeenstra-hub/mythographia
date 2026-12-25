@@ -9,6 +9,10 @@ const root = fileURLToPath(new URL('../public/', import.meta.url));
 const port = Number(process.env.PORT || 4173);
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
+// Same security headers as production, so a CSP mistake shows up locally.
+const vercel = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+const headers = Object.fromEntries(vercel.headers.find((h) => h.source === '/(.*)').headers.map((h) => [h.key, h.value]));
+
 let cached;
 async function graph() {
   if (cached) return cached;
@@ -23,13 +27,13 @@ createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   try {
     if (path === '/api/graph') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { ...headers, 'Content-Type': 'application/json' });
       return res.end(await graph());
     }
     const file = normalize(join(root, path.endsWith('/') ? `${path}index.html` : path));
     if (!file.startsWith(root)) throw Object.assign(new Error('forbidden'), { code: 'ENOENT' });
     const body = await readFile(file);
-    res.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream' });
+    res.writeHead(200, { ...headers, 'Content-Type': types[extname(file)] || 'application/octet-stream' });
     res.end(body);
   } catch (err) {
     res.writeHead(err.code === 'ENOENT' ? 404 : 500);

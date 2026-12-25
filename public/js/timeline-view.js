@@ -10,8 +10,10 @@ export function createTimelineView({ svgEl, scrubEl, labelEl, playEl, index, onH
   const unplaced = index.nodes.filter((n) => n.generation == null);
   const maxGen = d3.max(placed, (n) => n.generation) ?? 1;
   const lanes = Object.keys(FAMILIES).filter((f) => index.nodes.some((n) => familyOf(n) === f));
-  const r = (n) => Math.min(9, 2.6 + Math.sqrt(index.degree.get(n.id) || 0) * 0.95);
+  let dotScale = 1; // smaller dots on a phone, so a lane is not wider than its band
+  const r = (n) => Math.min(9, 2.6 + Math.sqrt(index.degree.get(n.id) || 0) * 0.95) * dotScale;
 
+  let inset = 0; // px on the right covered by the detail panel
   let width = 0;
   let height = 0;
   let x0 = d3.scaleLinear();
@@ -51,10 +53,11 @@ export function createTimelineView({ svgEl, scrubEl, labelEl, playEl, index, onH
 
   function layout() {
     const rect = svgEl.getBoundingClientRect();
-    width = rect.width;
+    width = rect.width - inset;
     height = rect.height;
-    if (!width || !height) return;
-    const narrow = width < 640;
+    if (rect.width <= 0 || !height) return;
+    const narrow = rect.width < 640;
+    dotScale = narrow ? 0.6 : 1;
     M.left = narrow ? 70 : 112;
     M.right = unplaced.length ? (narrow ? 70 : 150) : 24;
     x0 = d3.scaleLinear().domain([-0.3, maxGen + 0.3]).range([M.left, width - M.right]);
@@ -75,7 +78,8 @@ export function createTimelineView({ svgEl, scrubEl, labelEl, playEl, index, onH
       .force('y', d3.forceY((d) => d.ty).strength(0.06))
       .force('collide', d3.forceCollide((d) => d.r + 1.2).iterations(2))
       .stop();
-    for (const d of items) { d.x = d.tx; d.y = d.ty + (Math.random() - 0.5) * 10; }
+    // A fixed scatter, not a random one: dots stay put when the panel opens.
+    items.forEach((d, i) => { d.x = d.tx; d.y = d.ty + ((i * 7919) % 11) - 5; });
     for (let i = 0; i < 180; i++) sim.tick();
     pos = new Map();
     for (const d of items) {
@@ -120,7 +124,8 @@ export function createTimelineView({ svgEl, scrubEl, labelEl, playEl, index, onH
       gLanes.selectAll('line').data(lanes.slice(1)).join('line')
         .attr('x1', 16).attr('x2', width - 16).attr('y1', (l) => y(l) - (y.step() - y.bandwidth()) / 2).attr('y2', (l) => y(l) - (y.step() - y.bandwidth()) / 2)
         .attr('stroke', 'var(--rule-soft)');
-      unplacedLabel.attr('x', width - M.right + 22).attr('y', M.top - 14)
+      const tight = M.right < 100;
+      unplacedLabel.attr('x', tight ? width - 6 : width - M.right + 22).attr('text-anchor', tight ? 'end' : 'start').attr('y', tight ? 12 : M.top - 14)
         .text(unplaced.length ? t('tl.unplaced', { n: unplaced.length }) : '');
     }
 
@@ -132,16 +137,16 @@ export function createTimelineView({ svgEl, scrubEl, labelEl, playEl, index, onH
         .on('click', (ev, d) => { ev.stopPropagation(); onSelect(d.id); }),
     );
     dots.attr('d', (d) => glyph(d, px(d), pos.get(d.id).y, r(d)))
-      .attr('fill', (d) => (d.type === 'event' ? 'var(--paper)' : colorVar(d)))
-      .attr('stroke', (d) => (d.type === 'event' ? 'var(--event)' : 'var(--paper)'))
-      .attr('stroke-width', (d) => (d.type === 'event' ? 1.4 : 0.8));
+      .attr('fill', (d) => (familyOf(d) === 'event' ? 'var(--paper)' : colorVar(d)))
+      .attr('stroke', (d) => (familyOf(d) === 'event' ? 'var(--event)' : 'var(--paper)'))
+      .attr('stroke-width', (d) => (familyOf(d) === 'event' ? 1.4 : 0.8));
     styleDots(nb);
     drawThreads(nb);
     drawNow();
   }
 
   function glyph(d, cx, cy, rr) {
-    if (d.type === 'event') {
+    if (familyOf(d) === 'event') {
       const s = rr * 1.2;
       return `M${cx},${cy - s}L${cx + s},${cy}L${cx},${cy + s}L${cx - s},${cy}Z`;
     }
@@ -203,7 +208,8 @@ export function createTimelineView({ svgEl, scrubEl, labelEl, playEl, index, onH
     const nx = x(now);
     const visible = nx >= M.left - 1 && nx <= width - M.right + 1;
     nowLine.attr('x1', nx).attr('x2', nx).attr('y1', M.top - 10).attr('y2', height - M.bottom).attr('opacity', visible ? 1 : 0);
-    nowLabel.attr('x', nx).attr('y', M.top - 16).attr('opacity', visible ? 1 : 0).text(t('tl.now', { g: now.toFixed(1) }));
+    // near the right edge the label would run into the "unplaced" heading
+    nowLabel.attr('x', nx).attr('y', M.top - 16).attr('text-anchor', nx > width - M.right - 60 ? 'end' : 'middle').attr('opacity', visible ? 1 : 0).text(t('tl.now', { g: now.toFixed(1) }));
     labelEl.textContent = t('tl.label', { g: now.toFixed(1), max: maxGen.toFixed(1) });
   }
 
@@ -251,6 +257,7 @@ export function createTimelineView({ svgEl, scrubEl, labelEl, playEl, index, onH
       }
     },
     setNow,
+    setInsetRight(px) { if (px !== inset) { inset = px; layout(); } },
     refreshText() { render(true); },
     stats: () => ({ placed: placed.length, unplaced: unplaced.length, maxGen, now }),
   };

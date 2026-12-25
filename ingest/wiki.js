@@ -16,7 +16,7 @@ let active = 0;
 const waiting = [];
 const MAX_CONCURRENCY = 2;
 const MIN_GAP_MS = Number(process.env.WIKI_GAP_MS || 400); // pacing between request starts
-const MAX_ATTEMPTS = 9;
+const MAX_ATTEMPTS = 40; // throttling can last minutes; waiting beats losing the run
 let lastStart = 0;
 
 async function slot() {

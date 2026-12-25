@@ -1,4 +1,4 @@
-import { buildIndex, shortestPath, NODE_TYPES, FAMILIES, familyOf } from './model.js';
+import { buildIndex, shortestPath, tidyExtract, NODE_TYPES, FAMILIES, familyOf } from './model.js';
 import { t, getLang, setLang, content, assignNames, applyStatic } from './i18n.js';
 import { createGraphView } from './graph-view.js';
 import { createTimelineView } from './timeline-view.js';
@@ -24,6 +24,10 @@ try {
   data = await res.json();
 } catch (err) {
   statusEl.textContent = `${t('status.unreachable')} ${err.message}`;
+  const retry = Object.assign(document.createElement('button'), { className: 'primary', textContent: t('status.retry') });
+  retry.addEventListener('click', () => location.reload());
+  statusEl.append(retry);
+  statusEl.classList.add('error');
   throw err;
 }
 if (!data.nodes?.length) {
@@ -36,7 +40,8 @@ const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const subtype = (n) => t(`type.${n.type}`);
 const relLabel = (step) => t(`rel.${step.rel}.${step.dir === 1 ? 'f' : 'b'}`);
-const swatch = (n) => `<span class="swatch ${n.type === 'event' ? 'event' : ''}" style="--c: var(--${familyOf(n)})"></span>`;
+const isStory = (n) => familyOf(n) === 'event';
+const swatch = (n) => `<span class="swatch ${isStory(n) ? 'event' : ''}" style="--c: var(--${familyOf(n)})"></span>`;
 const genLabel = (n) => (n.generation == null ? '' : ` · ${t('gen')} ${n.generation.toFixed(1)}`);
 
 function renderStamp() {
@@ -66,9 +71,10 @@ const hover = $('#hovercard');
 function showHover(id, x, y, host) {
   if (!id) { hover.hidden = true; return; }
   const n = index.byId.get(id);
-  const img = n.image?.thumb ? n.image.thumb.replace(/\/\d+px-/, '/330px-') : null;
+  // The URL is already percent-encoded by Commons; only quotes could end url('…').
+  const img = n.image?.thumb ? n.image.thumb.replace(/\/\d+px-/, '/330px-').replace(/'/g, '%27') : null;
   hover.innerHTML = `
-    ${img ? `<div class="poster" style="background-image:url('${encodeURI(img)}')"></div>` : ''}
+    ${img ? `<div class="poster" style="background-image:url('${escapeHtml(img)}')"></div>` : ''}
     <div class="inner">
       <div class="kicker">${swatch(n)} ${escapeHtml(subtype(n))}${escapeHtml(genLabel(n))}</div>
       <h3>${escapeHtml(n.name)}</h3>
@@ -115,20 +121,27 @@ function ensureTimeline() {
 
 function setView(next, { push = true } = {}) {
   view = next;
-  for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-selected', String(b.dataset.view === next));
+  for (const b of document.querySelectorAll('.views button')) b.setAttribute('aria-pressed', String(b.dataset.view === next));
   $('#graph-view').hidden = next === 'timeline';
   $('#timeline-view').hidden = next !== 'timeline';
   $('#path-panel').hidden = next !== 'path';
   $('#legend').hidden = next !== 'graph';
-  graph.setInsetLeft(next === 'path' && window.innerWidth > 760 ? $('#path-panel').offsetWidth + 24 : 0);
+  const wide = window.innerWidth > 760;
+  graph.setInsetLeft(next === 'path' && wide ? $('#path-panel').offsetWidth + 24 : 0);
+  if (next === 'path') graph.setInsetBottom(wide ? 0 : $('#stage').offsetHeight * 0.52);
   document.body.dataset.view = next;
   hover.hidden = true;
   if (next === 'timeline') {
     const t = ensureTimeline();
-    requestAnimationFrame(() => { t.layout(); t.select(selected); });
+    requestAnimationFrame(() => {
+      t.setInsetRight(selected && window.innerWidth > 760 ? detail.offsetWidth + 16 : 0);
+      t.layout();
+      t.select(selected);
+    });
   } else {
     graph.setPath(null);
-    if (next === 'path') $('#path-from').focus();
+    // Not on touch screens: the keyboard would cover the panel straight away.
+    if (next === 'path' && !pathEnds.from && window.matchMedia('(hover: hover)').matches) $('#path-from').focus();
   }
   if (push) writeHash();
 }
@@ -147,13 +160,10 @@ const REL_GROUPS = [
 ];
 
 function renderDetail(id) {
-  if (!id) { detail.hidden = true; graph.setInsetRight(0); graph.setInsetBottom(0); return; }
+  if (!id) { detail.hidden = true; graph.setInsetRight(0); graph.setInsetBottom(0); timeline?.setInsetRight(0); return; }
   const n = index.byId.get(id);
   const c = content(n);
-  // TextExtracts drops pronunciation spans and leaves "(, " / "()" behind: tidy
-  // that punctuation only, never the words.
-  const tidy = (x) => x.replace(/\(\s*[,;]\s*/g, '(').replace(/\s*\(\s*\)/g, '').replace(/\s+([,.;])/g, '$1');
-  const paras = (c.extract || '').split(/\n+/).filter(Boolean).map(tidy);
+  const paras = (c.extract || '').split(/\n+/).filter(Boolean).map(tidyExtract);
   const img = n.image;
   const steps = [...index.adj.get(id)].sort((a, b) => index.byId.get(a.id).name.localeCompare(index.byId.get(b.id).name, getLang()));
   const groups = REL_GROUPS.map(([label, test]) => {
@@ -171,13 +181,13 @@ function renderDetail(id) {
   detail.innerHTML = `
     <button class="icon-btn close" aria-label="${escapeHtml(t('close'))}">×</button>
     ${img ? `<figure>
-      <img src="${escapeHtml(img.thumb)}" alt="${escapeHtml(img.title || n.name)}" referrerpolicy="no-referrer" onerror="this.closest('figure').hidden = true" />
+      <img src="${escapeHtml(img.thumb)}" alt="${escapeHtml(img.title || n.name)}" referrerpolicy="no-referrer" />
       <figcaption>${[img.title, img.artist, img.date].filter(Boolean).map(escapeHtml).join(' · ')}
         · <a href="${escapeHtml(img.page)}" target="_blank" rel="noopener">${escapeHtml(img.license || t('img.license'))}, Wikimedia Commons</a></figcaption>
     </figure>` : ''}
     <div class="body">
       <div class="kicker">${swatch(n)} ${escapeHtml(subtype(n))}${escapeHtml(genLabel(n))}</div>
-      <h2>${escapeHtml(n.name)}</h2>
+      <h2 tabindex="-1">${escapeHtml(n.name)}</h2>
       ${c.fallback ? `<p class="fallback">${escapeHtml(t('fallback'))}</p>` : ''}
       ${c.description ? `<p class="desc" lang="${c.lang}">${escapeHtml(c.description)}</p>` : ''}
       <div class="extract" lang="${c.lang}">${paras.slice(0, 1).map((p) => `<p>${escapeHtml(p)}</p>`).join('')}
@@ -186,17 +196,25 @@ function renderDetail(id) {
       ${c.funFact ? `<div class="fact" lang="${c.lang}"><h4>${escapeHtml(t('factFrom', { section: c.funFact.section }))}</h4><p>${escapeHtml(c.funFact.text)}</p></div>` : ''}
       <div class="rels">${groups}</div>
       <div class="actions">
-        ${view !== 'timeline' ? `<button class="chip" data-act="expand">${escapeHtml(t('act.expand'))}</button>` : `<button class="chip" data-act="web">${escapeHtml(t('act.web'))}</button>`}
+        ${view !== 'timeline' ? `<button class="chip" data-act="expand"${graph.hiddenTies(id) ? '' : ' disabled'}>${escapeHtml(t('act.expand'))}${graph.hiddenTies(id) ? ` (+${graph.hiddenTies(id)})` : ''}</button>` : `<button class="chip" data-act="web">${escapeHtml(t('act.web'))}</button>`}
         ${view !== 'timeline' ? `<button class="chip" data-act="timeline">${escapeHtml(t('act.timeline'))}</button>` : ''}
         <button class="chip" data-act="from">${escapeHtml(t('act.from'))}</button>
       </div>
       <p class="src">${t('source', { link: srcLink, wiki: escapeHtml(t(`wiki.${c.lang}`)), rev })}</p>
     </div>`;
+  // A portrait that will not load (after one more try) takes its frame with it.
+  const picture = detail.querySelector('figure img');
+  picture?.addEventListener('error', () => {
+    if (picture.dataset.retried) { picture.closest('figure').hidden = true; return; }
+    picture.dataset.retried = '1';
+    setTimeout(() => { picture.src = img.thumb; }, 2500);
+  });
   detail.hidden = false;
   detail.scrollTop = 0;
   const wide = window.innerWidth > 760;
   graph.setInsetRight(wide ? detail.offsetWidth + 16 : 0);
   graph.setInsetBottom(wide ? 0 : detail.offsetHeight + 8);
+  timeline?.setInsetRight(wide ? detail.offsetWidth + 16 : 0);
 }
 
 detail.addEventListener('click', (ev) => {
@@ -210,7 +228,7 @@ detail.addEventListener('click', (ev) => {
   }
   if (t.dataset.go) return goTo(t.dataset.go);
   const act = t.dataset.act;
-  if (act === 'expand') { graph.expand(selected); graph.flyTo(selected, { k: 1.3 }); }
+  if (act === 'expand') { graph.expand(selected); renderDetail(selected); graph.flyTo(selected, { k: 1.3 }); }
   if (act === 'timeline') setView('timeline');
   if (act === 'web') { setView('graph'); goTo(selected); }
   if (act === 'from') {
@@ -233,10 +251,18 @@ function select(id, { fly = true } = {}) {
   writeHash();
 }
 
+// Arriving at a figure from anywhere but the canvas (search, a link in the panel,
+// the address bar) brings its whole neighbourhood on stage.
 function goTo(id) {
+  const fromPanel = detail.contains(document.activeElement) || document.activeElement === $('#search');
   if (view === 'path') setView('graph');
-  if (view === 'graph' && !graph.onStage(id)) graph.expand(id);
+  if (view === 'graph') {
+    unhide([id]);
+    graph.expand(id);
+  }
   select(id);
+  // The control that was used is gone now; keep the keyboard where the reader is.
+  if (fromPanel) detail.querySelector('h2')?.focus({ preventScroll: true });
 }
 
 // ---- legend / filters ------------------------------------------------------------
@@ -251,6 +277,14 @@ function renderLegend() {
     <div class="edge-key"><span><i></i>${escapeHtml(t('edge.parentage'))}</span><span><i class="dash"></i>${escapeHtml(t('edge.appears'))}</span><span><i class="faint"></i>${escapeHtml(t('edge.linked'))}</span></div>`;
 }
 renderLegend();
+// A filter must not swallow what the reader just asked to see.
+function unhide(ids) {
+  const before = hidden.size;
+  for (const id of ids) hidden.delete(familyOf(index.byId.get(id)));
+  if (hidden.size === before) return;
+  graph.setHiddenFamilies(hidden);
+  renderLegend();
+}
 $('#legend').addEventListener('click', (ev) => {
   const b = ev.target.closest('button[data-fam]');
   if (!b) return;
@@ -281,7 +315,7 @@ function search(q, { people = false } = {}) {
   if (!f) return [];
   const out = [];
   for (const entry of titles) {
-    if (people && entry.n.type === 'event') continue;
+    if (people && isStory(entry.n)) continue;
     let s = 0;
     for (const key of entry.keys) {
       if (key.startsWith(f)) s = Math.max(s, 4);
@@ -297,28 +331,36 @@ function search(q, { people = false } = {}) {
 function attachSearch(input, list, onPick, opts) {
   let items = [];
   let active = 0;
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-controls', list.id);
+  input.setAttribute('aria-expanded', 'false');
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
   const render = () => {
-    list.innerHTML = items.map((n, i) => `<li role="option" data-id="${escapeHtml(n.id)}" aria-selected="${i === active}">
+    list.innerHTML = items.map((n, i) => `<li role="option" id="${list.id}-${i}" data-id="${escapeHtml(n.id)}" aria-selected="${i === active}">
       ${swatch(n)}<span class="name">${highlight(n.name, input.value)}</span><span class="sub">${escapeHtml(subtype(n))}</span></li>`).join('');
     list.hidden = !items.length;
     list.dataset.owner = input.id;
+    input.setAttribute('aria-expanded', String(!list.hidden));
+    if (items.length) input.setAttribute('aria-activedescendant', `${list.id}-${active}`);
+    else input.removeAttribute('aria-activedescendant');
   };
   input.addEventListener('input', () => { items = search(input.value, opts); active = 0; render(); });
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowDown') { active = Math.min(items.length - 1, active + 1); render(); ev.preventDefault(); }
     else if (ev.key === 'ArrowUp') { active = Math.max(0, active - 1); render(); ev.preventDefault(); }
     else if (ev.key === 'Enter' && items[active]) { pick(items[active]); ev.preventDefault(); }
-    else if (ev.key === 'Escape') { list.hidden = true; input.blur(); }
+    else if (ev.key === 'Escape') { close(); input.blur(); }
   });
   input.addEventListener('blur', () => setTimeout(() => {
-    if (list.dataset.owner === input.id && document.activeElement !== input) list.hidden = true;
+    if (list.dataset.owner === input.id && document.activeElement !== input) close();
   }, 150));
   list.addEventListener('pointerdown', (ev) => {
     const li = ev.target.closest('li');
     if (li && list.dataset.owner === input.id) { ev.preventDefault(); pick(index.byId.get(li.dataset.id)); }
   });
   function pick(n) {
-    list.hidden = true;
+    close();
     items = [];
     onPick(n, input);
   }
@@ -332,9 +374,8 @@ function highlight(title, q) {
 
 attachSearch($('#search'), $('#search-results'), (n, input) => {
   input.value = '';
-  input.blur();
-  if (view === 'path') setView('graph');
   goTo(n.id);
+  input.blur();
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === '/' && document.activeElement.tagName !== 'INPUT') { ev.preventDefault(); $('#search').focus(); }
@@ -360,7 +401,7 @@ for (const key of ['from', 'to']) {
 }
 $('#path-go').addEventListener('click', runPath);
 $('#path-random').addEventListener('click', () => {
-  const pool = index.nodes.filter((n) => n.type !== 'event' && index.degree.get(n.id) >= 2);
+  const pool = index.nodes.filter((n) => !isStory(n) && index.degree.get(n.id) >= 2);
   for (let tries = 0; tries < 50; tries++) {
     const a = pool[Math.floor(Math.random() * pool.length)];
     const b = pool[Math.floor(Math.random() * pool.length)];
@@ -394,6 +435,7 @@ function runPath() {
   const ids = p.map((s) => s.id);
   select(null);
   if (view !== 'path') setView('path', { push: false });
+  unhide(ids);
   const added = graph.reveal(ids, ids[0]);
   const deg = ids.length - 1;
   out.innerHTML = p.map((s, i) => `
@@ -401,7 +443,9 @@ function runPath() {
     <li data-i="${i}"><button class="node" data-go="${escapeHtml(s.id)}">${swatch(index.byId.get(s.id))} ${escapeHtml(index.byId.get(s.id).name)}</button></li>`).join('')
     + `<li class="note" data-i="${deg}">${escapeHtml(deg === 1 ? t('path.degree') : t('path.degrees', { n: deg }))}</li>`;
   const start = () => {
-    graph.fitTo(ids, { duration: 900 });
+    // the detail panel's insets are gone by now; a phone keeps the docked panel's
+    if (window.innerWidth <= 760) graph.setInsetBottom($('#path-panel').offsetHeight + 8);
+    graph.fitTo(ids, { duration: 900, pad: window.innerWidth <= 760 ? 44 : 80 });
     pathTimers.push(setTimeout(() => {
       graph.setPath(ids);
       const hop = graph.pathDuration([0, 1]);
@@ -465,27 +509,46 @@ window.addEventListener('resize', () => {
 });
 
 // ---- routing -------------------------------------------------------------------
-function writeHash() {
-  let h = `#${view}`;
-  if (view === 'path' && pathEnds.from && pathEnds.to) h += `/${pathEnds.from}/${pathEnds.to}`;
-  else if (selected) h += `/${selected}`;
-  if (location.hash !== h) history.replaceState(null, '', h);
+// Every place you can stand has an address, so Back retraces a wander and a link
+// can be shared. Several changes in one gesture make one history entry.
+let restoring = false;
+let hashQueued = false;
+function currentHash() {
+  if (view === 'path' && pathEnds.from && pathEnds.to) return `#path/${pathEnds.from}/${pathEnds.to}`;
+  return selected ? `#${view}/${selected}` : `#${view}`;
 }
-function readHash() {
+function writeHash() {
+  if (hashQueued) return;
+  hashQueued = true;
+  const replace = restoring;
+  queueMicrotask(() => {
+    hashQueued = false;
+    const h = currentHash();
+    document.title = selected ? `${index.byId.get(selected).name} · Mythographia` : 'Mythographia';
+    if (location.hash === h || (!location.hash && h === '#graph')) return;
+    history[replace ? 'replaceState' : 'pushState'](null, '', h);
+  });
+}
+function readHash(settle) {
   const [v, a, b] = location.hash.slice(1).split('/').map(decodeURIComponent);
-  if (v === 'path' && a && b && index.byId.has(a) && index.byId.has(b)) {
+  const next = ['timeline', 'path'].includes(v) ? v : 'graph';
+  restoring = true;
+  if (next === 'path' && index.byId.has(a) && index.byId.has(b)) {
     pathEnds.from = a;
     pathEnds.to = b;
     $('#path-from').value = index.byId.get(a).name;
     $('#path-to').value = index.byId.get(b).name;
     setView('path', { push: false });
-    setTimeout(runPath, 1300);
-    return;
+    setTimeout(runPath, settle);
+  } else {
+    if (next !== view) setView(next, { push: false });
+    if (index.byId.has(a)) setTimeout(() => { restoring = true; goTo(a); restoring = false; }, settle);
+    else if (selected) select(null);
   }
-  if (v === 'timeline' || v === 'graph' || v === 'path') setView(v, { push: false });
-  if (a && index.byId.has(a)) setTimeout(() => goTo(a), 1300);
+  restoring = false;
 }
-readHash();
+window.addEventListener('popstate', () => readHash(0));
+readHash(1300);
 
 // Hooks for the Playwright QA script (read-only views of state).
 window.__myth = {
@@ -493,5 +556,12 @@ window.__myth = {
   graph,
   get timeline() { return timeline; },
   shortestPath: (a, b, o) => shortestPath(index, a, b, o),
+  familyOf,
+  posterOf(id) {
+    showHover(id, 0, 0, $('#graph-canvas'));
+    const url = hover.querySelector('.poster')?.style.backgroundImage ?? '';
+    hover.hidden = true;
+    return url;
+  },
   state: () => ({ view, selected, lang: getLang(), pathEnds: { ...pathEnds } }),
 };

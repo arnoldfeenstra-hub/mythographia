@@ -133,6 +133,59 @@ export function familyFromInfobox(infobox) {
   return out;
 }
 
+// Files that are about a figure but do not picture them.
+const NOT_A_PICTURE = /family[ _-]?tree|genealog|stemma|\bmap\b|\bkarte\b|\bcarte\b|diagram|\bchart\b|constellation|asteroid|crater\b|\blogo\b|\bstamp\b/i;
+export const isPicture = (file) => !!file && /\.(jpe?g|png|tiff?|webp)$/i.test(file) && !NOT_A_PICTURE.test(file.replace(/_/g, ' '));
+
+// Inline images whose file name or caption names the figure. An image that only
+// illustrates another part of the story (Orpheus on the page of Menoetius) is
+// not a portrait of the page's subject and is left out.
+export function inlineImagesOf(wikitext, name) {
+  const text = stripRefs(wikitext);
+  const fold = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const key = fold(name.replace(/\s*\([^()]*\)\s*$/, ''));
+  const out = [];
+  const consider = (file, caption) => {
+    const f = normalizeFile(file);
+    if (isPicture(f) && fold(`${f} ${caption}`).includes(key)) out.push(f);
+  };
+  const re = /\[\[\s*(?:File|Image)\s*:\s*([^|\]]+)((?:[^\[\]]|\[\[[^\]]*\]\]|\[[^\]]*\])*)\]\]/gi;
+  let m;
+  while ((m = re.exec(text))) consider(m[1], m[2]);
+  const gallery = /<gallery[^>]*>([\s\S]*?)<\/gallery>/gi;
+  while ((m = gallery.exec(text))) {
+    for (const line of m[1].split('\n')) {
+      const [file, ...caption] = line.replace(/^\s*(File|Image)\s*:/i, '').split('|');
+      if (file.trim()) consider(file.trim(), caption.join(' '));
+    }
+  }
+  return [...new Set(out)];
+}
+
+export function infoboxImage(wikitext) {
+  const box = parseInfobox(wikitext);
+  for (const k of ['image', 'image1', 'img']) {
+    const v = box?.params[k];
+    if (!v) continue;
+    const m = v.match(/^(?:\[\[)?(?:File|Image):\s*([^|\]]+)/i);
+    const f = normalizeFile(m ? m[1] : v.split('|')[0]);
+    if (isPicture(f)) return f;
+  }
+  return null;
+}
+
+// Commons' DateTimeOriginal is the artwork's date for a scan of a painting but
+// the shutter time for a photo of a vase. A calendar day is the latter: drop it.
+export function artworkDate(text) {
+  if (!text) return null;
+  if (/^\s*(taken on|photo)/i.test(text) || /\b(19|20)\d\d-\d\d-\d\d\b/.test(text)) return null;
+  if (/^\s*\d{1,2}(st|nd|rd|th)?\s+(of\s+)?[A-Z][a-z]+,?\s+(19|20)\d\d\b/.test(text) || /^\s*[A-Z][a-z]+\s+\d{1,2},?\s+(19|20)\d\d\b/.test(text)) return null;
+  return text;
+}
+
+// "Unknown artistUnknown artist": the visible and the hidden copy, run together.
+export const undouble = (text) => text?.replace(/^(.{3,}?)\s*\1$/s, '$1') ?? null;
+
 // Image files in order of appearance: infobox image first, then inline files.
 export function imageCandidates(wikitext) {
   const text = stripRefs(wikitext);
@@ -202,8 +255,8 @@ export function imageRecord(page) {
     thumb_height: info.thumbheight || info.height,
     original_url: info.url,
     commons_url: info.descriptionurl,
-    artist: truncate(stripHtml(md.Artist?.value), 160),
-    date_text: truncate(stripHtml(md.DateTimeOriginal?.value), 80),
+    artist: truncate(undouble(stripHtml(md.Artist?.value)), 160),
+    date_text: truncate(artworkDate(undouble(stripHtml(md.DateTimeOriginal?.value))), 80),
     license: stripHtml(md.LicenseShortName?.value) || 'Public domain',
     credit: truncate(stripHtml(md.Credit?.value), 200),
     object_name: truncate(stripHtml(md.ObjectName?.value) || stripHtml(md.ImageDescription?.value), 200),
@@ -294,15 +347,48 @@ export function typeFromDescription(desc) {
   if (!/mytholog|mythic|legendary|homeric|trojan|theban|argonaut|\bgods?\b|goddess|deity|nymph|titan|hero(ine)?\b|monster/.test(d)) return null;
   // Set-index pages ("several figures named X") are a name, not a figure.
   if (/several|multiple|various|set of|list of|name of|names of|figures in|characters/.test(d)) return null;
+  // Roman counterparts (Jupiter, Flora) would duplicate the Greek figure.
+  if (/\broman\b/.test(d) && !/greek|greco/.test(d)) return null;
   if (/primordial/.test(d)) return 'primordial';
   if (/\btitan(ess)?s?\b|pre-olympian/.test(d)) return 'titan';
   if (/olympian/.test(d)) return 'olympian';
-  if (/monster|creature|serpent|dragon|beast|\bgiants?\b|drakon|hound|\bbull\b|\bboar\b|\blion\b|cyclops|centaur/.test(d)) return 'creature';
-  if (/\bgods?\b|goddess|deity|deities|nymph|personification|daimon|spirit/.test(d)) return 'deity';
+  if (/monster|creature|serpent|dragon|beast|\bgiants?\b|drakon|hound|\bbull\b|\bboar\b|\blion\b|cyclops|centaur|harpy|\bhorses?\b|gorgon|automaton/.test(d)) return 'creature';
+  if (/\bgods?\b|goddess|deity|deities|nymph|personif|daimon|daemon|spirit|\bmuse\b|\bfates\b|\bgraces?\b|oceanid|nereid|pleiad/.test(d)) return 'deity';
   if (/\bhero(ine)?\b|warrior|argonaut/.test(d)) return 'hero';
-  if (/\bking\b|\bqueen\b|prince(ss)?|\bmortal\b|priest(ess)?|\bseer\b|prophet/.test(d)) return 'mortal';
+  if (/\bking\b|\bqueen\b|prince(ss)?|\bmortal\b|priest(ess)?|\bseer\b|prophet|\bruler\b/.test(d)) return 'mortal';
   // The description names a figure but not what kind: say so, don't guess.
   return 'figure';
+}
+
+// ---- what the article's own categories say -----------------------------------
+export const categoriesOf = (wikitext) => [...(wikitext || '').matchAll(/\[\[\s*Category\s*:\s*([^\]|]+)/gi)].map((m) => m[1].trim());
+
+// Used only when the short description does not say what kind of figure it is.
+// Categories about someone else ("Children of Zeus") are not evidence of type.
+const ABOUT_OTHERS = /^(children|sons|daughters|offspring|women|mortal|divine|consorts|(fe)?male lovers|lovers|deeds|retinue|mythology|metamorphoses|loves)\b/i;
+export function typeFromCategories(wikitext) {
+  const cats = categoriesOf(wikitext).filter((c) => !ABOUT_OTHERS.test(c));
+  const has = (re) => cats.some((c) => re.test(c));
+  if (has(/\btitans\b/i)) return 'titan';
+  if (has(/monsters|legendary creatures|mythological (horses|canines|pigs|hybrids)|cyclopes|harpies/i)) return 'creature';
+  if (has(/\b(goddesses|gods|deities|nymphs|oceanids|nereids|pleiades|hyades|muses|charites|personifications)\b/i)) return 'deity';
+  if (has(/\bheroes\b|argonauts|achaean leaders/i)) return 'hero';
+  if (has(/^(kings|queens|princes|princesses) (in|of)\b|founders|\bseers\b|people of the trojan war|^trojans$|\bdemigods\b|\bwomen in\b|^mythological \w+s$/i)) return 'mortal';
+  return null;
+}
+
+// "Children of Iapetus", "Sons of Zeus" -> ['Iapetus'], ['Zeus'].
+export const parentsFromCategories = (wikitext) => categoriesOf(wikitext)
+  .map((c) => c.match(/^(?:children|sons|daughters|offspring) of (.+)$/i)?.[1]).filter(Boolean).map(normalizeTitle);
+
+// Pages about a shared *name* rather than one figure. Wikipedia marks them with
+// an index template; a few only say so in the description. A page with an infobox
+// has one main subject and stays.
+const INDEX_TEMPLATE = /\{\{\s*(greek myth(ology)? index|set index( article)?|sia|disambig\w*|dab|hndis|surname|given name)\s*(\||\}\})/i;
+const INDEX_DESCRIPTION = /^(names?|individuals|women|group of characters|disambiguation)\b|with (the )?same name/i;
+export function isNameIndex(wikitext, description) {
+  if (/\{\{\s*Infobox/i.test(wikitext || '')) return false;
+  return INDEX_TEMPLATE.test(wikitext || '') || INDEX_DESCRIPTION.test(description || '');
 }
 
 // ---- fun facts from wikitext --------------------------------------------------
@@ -382,6 +468,10 @@ const FACT_SECTIONS_NL = [
   /^(nalatenschap|nawerking|receptie)/i,
   /^in de (kunst|beeldende kunst|populaire cultuur|cultuur)/i,
 ];
+const HAS_VERB = {
+  en: /\b(is|are|was|were|be|been|has|have|had|may|can|means?|meant|derives?|derived|comes?|came|refers?|appears?|depict(s|ed)?|became|shows?|gave|gives?|seems?|suggests?|includes?|included|celebrated|posed|named|called|offered)\b/i,
+  nl: /\b(is|zijn|was|waren|werd|werden|wordt|worden|heeft|hebben|had|hadden|betekent|komt|kwam|kan|verwijst|stamt|noemt|noemde)\b/i,
+};
 const OPENING_PRONOUN = {
   en: /^(it|its|this|these|those|he|she|they|his|her|their|him|them)\b/i,
   nl: /^(dit|deze|hij|zij|ze|hun|zijn|haar|hem)\b/i,
@@ -397,6 +487,7 @@ export function funFactFromWikitext(wikitext, maxLen = 300, lang = 'en') {
         .filter((p) => p.length > 60 && !/^[*#:;|!{]/.test(p));
       for (const para of paras.slice(0, 1)) {
         if (OPENING_PRONOUN[lang].test(para)) continue;
+        if (!HAS_VERB[lang].test(para.slice(0, 200))) continue; // a list entry, not a sentence
         const sentences = para.match(/[^.!?]+(?:[.!?]+["”’)]*(?=\s|$)|$)/g) || [];
         let out = '';
         for (const sentence of sentences) {

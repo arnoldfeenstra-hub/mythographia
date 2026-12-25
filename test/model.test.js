@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIndex, shortestPath, computeChronology, relationLabel } from '../public/js/model.js';
+import { buildIndex, shortestPath, computeChronology, relationLabel, tidyExtract, familyOf, FAMILIES, NODE_TYPES } from '../public/js/model.js';
 
 const g = {
   nodes: ['a', 'b', 'c', 'd', 'e', 'x', 'lonely', 'iso1', 'iso2'].map((id) => ({ id, title: id })),
@@ -41,4 +41,17 @@ test('chronology orders generations and leaves the unconnected unplaced', () => 
   assert.equal(gen.get('lonely'), null);
   assert.equal(gen.get('iso1'), null, 'only the largest component is placed');
   assert.equal(Math.min(...[...gen.values()].filter((v) => v != null)), 0);
+});
+
+test('tidyExtract repairs punctuation left by dropped pronunciations, never words', () => {
+  assert.equal(tidyExtract('Alpha (, Ancient Greek: Ἄλφα) was'), 'Alpha (Ancient Greek: Ἄλφα) was');
+  assert.equal(tidyExtract('Alpha or Alphe, ( or ; Ancient Greek: Ἄλφα) is'), 'Alpha or Alphe, (Ancient Greek: Ἄλφα) is');
+  assert.equal(tidyExtract('Alpha (  AL-fə) or'), 'Alpha (AL-fə) or');
+  assert.equal(tidyExtract('Alpha ( ; ) was'), 'Alpha was');
+  assert.equal(tidyExtract('Alpha (US also; Ancient Greek: Ἄλφα), or Alphe (UK also; Latin: Alpha)'), 'Alpha (Ancient Greek: Ἄλφα), or Alphe (Latin: Alpha)');
+  assert.equal(tidyExtract('Alpha (or Alphe) was'), 'Alpha (or Alphe) was');
+});
+
+test('every node type belongs to a known family', () => {
+  for (const type of Object.keys(NODE_TYPES)) assert.ok(FAMILIES[familyOf({ type })], type);
 });

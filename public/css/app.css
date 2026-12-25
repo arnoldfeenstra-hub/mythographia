@@ -78,8 +78,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   font: 500 12px/1 var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
   transition: background .2s, color .2s;
 }
-.views button[aria-selected='true'] { background: var(--ink); color: var(--paper); }
-.views button:hover:not([aria-selected='true']) { color: var(--ink); }
+.views button[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
+.views button:hover:not([aria-pressed='true']) { color: var(--ink); }
 .search { position: relative; width: min(300px, 32vw); }
 .search input, .path-panel input[type='search'] {
   width: 100%; padding: 8px 32px 8px 12px; border-radius: 8px;
@@ -140,6 +140,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
   transition: opacity .6s;
 }
 .status.done { opacity: 0; }
+.status.error { pointer-events: auto; align-content: center; gap: 16px; }
+.detail h2:focus { outline: none; }
+.chip:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Legend ------------------------------------------------------------------ */
 .legend {
@@ -224,7 +228,7 @@ body[data-view='timeline'] .detail { bottom: 80px; }
 .chain { list-style: none; margin: 14px 0 0; padding: 0; }
 .chain li { display: flex; align-items: center; gap: 8px; opacity: 0; transform: translateY(4px); transition: opacity .35s, transform .35s; }
 .chain li.on { opacity: 1; transform: none; }
-.chain .node { font: 500 19px/1.2 var(--serif); border: 0; background: none; padding: 2px 0; text-align: left; }
+.chain .node { display: inline-flex; align-items: center; gap: 9px; font: 500 19px/1.2 var(--serif); border: 0; background: none; padding: 2px 0; text-align: left; }
 .chain .node:hover { text-decoration: underline; text-underline-offset: 3px; }
 .chain .rel { padding-left: 4px; margin-left: 4px; border-left: 1.5px solid var(--rule); font: italic 400 14px/1.4 var(--serif); color: var(--muted); min-height: 22px; }
 .chain .note { font: italic 400 15px/1.4 var(--serif); color: var(--muted); }
@@ -260,16 +264,20 @@ body[data-view='timeline'] .detail { bottom: 80px; }
 @media (max-width: 760px) {
   .masthead { flex-wrap: wrap; gap: 10px 12px; padding: 10px 16px; }
   .brand .dek { display: none; }
+  .brand { margin-right: auto; }
   .views { margin-left: 0; order: 3; }
-  .search { width: auto; flex: 1; order: 2; }
-  .lang-toggle { order: 2; }
+  .search { width: auto; flex: 1 0 100%; order: 4; }
+  .search input { font-size: 16px; } /* smaller text makes iOS zoom the page on focus */
   .search kbd { display: none; }
   .detail { top: auto; left: 8px; right: 8px; width: auto; bottom: 8px; max-height: 52%; }
   .detail figure img { max-height: 180px; }
   .legend { left: 8px; bottom: 8px; max-width: calc(100% - 16px); padding: 8px 10px; }
   .legend .edge-key { display: none; }
   .graph-controls { left: 16px; top: 10px; }
-  .path-panel { left: 8px; top: 8px; width: calc(100% - 16px); max-height: 55%; }
+  .path-panel { left: 8px; top: auto; bottom: 8px; width: calc(100% - 16px); max-height: 52%; padding: 12px 14px; }
+  .path-panel .hint { display: none; }
+  .path-panel .ends { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .path-panel input[type='search'] { font-size: 16px; }
   .colophon { flex-direction: column; gap: 2px; padding: 6px 16px 8px; font-size: 10.5px; }
   .colophon .long { display: none; }
   .colophon .short { display: block; }

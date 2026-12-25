@@ -10,6 +10,10 @@ const REL_STYLE = {
 };
 const GEN_SPACING = 70;
 const HOP_MS = 520;
+const PULSE_MS = 2600; // the ring around a new selection breathes briefly, then rests
+
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+const ms = (duration) => (calm.matches ? 0 : duration);
 
 export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) {
   const ctx = canvas.getContext('2d');
@@ -28,6 +32,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
   let baseVisible = new Set();
   let hiddenFamilies = new Set();
   let focusId = null;
+  let focusSince = 0;
   let hoverId = null;
   let path = null; // { ids, start }
   let dirty = true;
@@ -158,7 +163,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     const n = simNodes.get(id);
     if (!n) return;
     const scale = k ?? Math.max(transform.k, 1.5);
-    sel.transition('camera').duration(duration).ease(d3.easeCubicInOut).call(zoom.transform, centreTransform(n.x, n.y, scale));
+    sel.transition('camera').duration(ms(duration)).ease(d3.easeCubicInOut).call(zoom.transform, centreTransform(n.x, n.y, scale));
   }
   function fitTo(ids, { duration = 1000, pad = 80, maxK = 2.4 } = {}) {
     const pts = ids.map((id) => simNodes.get(id)).filter((n) => n && n.onStage);
@@ -167,8 +172,8 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     const [y0, y1] = d3.extent(pts, (n) => n.y);
     const w = Math.max(1, x1 - x0);
     const h = Math.max(1, y1 - y0);
-    const k = Math.min(maxK, (width - insetLeft - insetRight - pad * 2) / w, (height - pad * 2) / h);
-    sel.transition('camera').duration(duration).ease(d3.easeCubicInOut).call(zoom.transform, centreTransform((x0 + x1) / 2, (y0 + y1) / 2, k));
+    const k = Math.min(maxK, (width - insetLeft - insetRight - pad * 2) / w, (height - insetBottom - pad * 2) / h);
+    sel.transition('camera').duration(ms(duration)).ease(d3.easeCubicInOut).call(zoom.transform, centreTransform((x0 + x1) / 2, (y0 + y1) / 2, k));
   }
   function fitAll(duration = 900) {
     fitTo(nodes.map((n) => n.id), { duration, pad: 40, maxK: 1.6 });
@@ -237,7 +242,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     const rect = canvas.getBoundingClientRect();
     const n = nodeAt(ev.clientX - rect.left, ev.clientY - rect.top);
     if (n) onExpand?.(n.id);
-    else sel.transition('camera').duration(500).call(zoom.scaleBy, 1.8, [ev.clientX - rect.left, ev.clientY - rect.top]);
+    else sel.transition('camera').duration(ms(500)).call(zoom.scaleBy, 1.8, [ev.clientX - rect.left, ev.clientY - rect.top]);
   });
 
   // ---- rendering ---------------------------------------------------------------
@@ -246,7 +251,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     const v = (k) => cs.getPropertyValue(k).trim();
     return {
       paper: v('--paper'), card: v('--card'), ink: v('--ink'), muted: v('--muted'), accent: v('--accent'),
-      divine: v('--divine'), mortal: v('--mortal'), monster: v('--monster'), event: v('--event'),
+      divine: v('--divine'), mortal: v('--mortal'), monster: v('--monster'), event: v('--event'), other: v('--other'),
     };
   }
   const famColor = (n) => colors[familyOf(n.data)];
@@ -272,15 +277,30 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     const url = img.thumb.replace(/\/\d+px-/, '/120px-');
     let entry = imageCache.get(url);
     if (!entry) {
-      const el = new Image();
-      el.decoding = 'async';
-      el.referrerPolicy = 'no-referrer';
-      entry = { el, ok: false };
-      el.onload = () => { entry.ok = true; dirty = true; };
-      el.src = url;
+      entry = { el: null, ok: false };
       imageCache.set(url, entry);
+      load(url, entry, 0);
     }
     return entry.ok ? entry.el : null;
+  }
+  // Wikimedia answers a burst of requests with 429, so a failed portrait is
+  // asked for again a little later rather than given up on.
+  function load(url, entry, attempt) {
+    const el = new Image();
+    el.decoding = 'async';
+    el.referrerPolicy = 'no-referrer';
+    el.onload = () => { entry.el = el; entry.ok = true; dirty = true; };
+    el.onerror = () => { if (attempt < 3) setTimeout(() => load(url, entry, attempt + 1), 3000 * 2 ** attempt + Math.random() * 2000); };
+    el.src = url;
+  }
+
+  // Ties of a node that are not on stage yet (families the reader hid do not count).
+  function hiddenTies(id) {
+    const out = new Set();
+    for (const x of index.adj.get(id) || []) {
+      if (!simNodes.get(x.id)?.onStage && !hiddenFamilies.has(familyOf(index.byId.get(x.id)))) out.add(x.id);
+    }
+    return out.size;
   }
 
   function highlightSets() {
@@ -378,7 +398,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
       const alpha = n.em * n.fade;
       ctx.globalAlpha = alpha;
       const r = n.r * (0.6 + 0.4 * n.fade);
-      const isEvent = n.data.type === 'event';
+      const isEvent = familyOf(n.data) === 'event';
       const onPath = pathSet?.has(n.id);
       const img = !isEvent && transform.k * r > 13 && alpha > 0.5 ? thumb(n) : null;
       if (isEvent) {
@@ -416,14 +436,15 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
         ctx.stroke();
       }
       if (n.id === focusId || onPath || n.id === hoverId) {
-        const pulse = n.id === focusId ? 1 + 0.08 * Math.sin(now / 380) : 1;
+        const pulsing = n.id === focusId && !calm.matches && now - focusSince < PULSE_MS;
+        const pulse = pulsing ? 1 + 0.08 * Math.sin((now - focusSince) / 207) : 1;
         ctx.beginPath();
         ctx.arc(n.x, n.y, (r + 4 * lw * 1.6) * pulse, 0, Math.PI * 2);
         ctx.lineWidth = 1.4 * lw;
         ctx.strokeStyle = onPath ? colors.accent : colors.ink;
         ctx.globalAlpha = 0.9;
         ctx.stroke();
-        if (n.id === focusId) animating = true;
+        if (pulsing) animating = true;
       }
     }
     if (pathHead) {
@@ -439,7 +460,28 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     ctx.restore();
     ctx.globalAlpha = 1;
     drawLabels(strong, active, center, pathSet);
+    if (center) drawHiddenTies(center);
     return animating;
+  }
+
+  // "+8" beside the focused node: double-clicking would bring eight more on stage.
+  function drawHiddenTies(id) {
+    const n = simNodes.get(id);
+    const count = n?.onStage ? hiddenTies(id) : 0;
+    if (!count) return;
+    const [sx, sy] = transform.apply([n.x, n.y]);
+    const text = `+${count}`;
+    ctx.font = '600 11px Inter, system-ui, sans-serif';
+    const w = ctx.measureText(text).width + 12;
+    const x = sx + n.r * transform.k * 0.75 + 4;
+    const y = sy - n.r * transform.k * 0.75 - 14;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, 18, 9);
+    ctx.fillStyle = colors.ink;
+    ctx.fill();
+    ctx.fillStyle = colors.paper;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + 6, y + 9.5);
   }
 
   function curve(a, b) {
@@ -521,7 +563,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
   function frame(now) {
     const t0 = performance.now();
     let animating = false;
-    const drew = dirty || path || focusId;
+    const drew = dirty;
     adapt(now, drew);
     if (drew) {
       dirty = false;
@@ -553,9 +595,10 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
       const nb = (index.adj.get(id) || []).map((x) => x.id);
       return this.reveal([id, ...nb], id);
     },
-    setFocus(id) { focusId = id; dirty = true; },
-    setPath(ids) { path = ids ? { ids, start: performance.now() } : null; dirty = true; },
-    pathDuration: (ids) => (ids.length - 1) * HOP_MS,
+    setFocus(id) { focusId = id; focusSince = performance.now(); dirty = true; },
+    setPath(ids) { path = ids ? { ids, start: performance.now() - (calm.matches ? ids.length * HOP_MS : 0) } : null; dirty = true; },
+    pathDuration: (ids) => ms((ids.length - 1) * HOP_MS),
+    hiddenTies,
     setHiddenFamilies(set) { hiddenFamilies = new Set(set); counts = new Map(); applyVisible(); },
     setInsetRight(px) { insetRight = px; },
     setInsetLeft(px) { insetLeft = px; },
@@ -565,6 +608,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     onStage: (id) => !!simNodes.get(id)?.onStage,
     refreshTheme() { colors = readColors(); dirty = true; },
     refreshLabels() { textWidth.clear(); dirty = true; },
+    colorOf: (id) => famColor(simNodes.get(id)),
     stats() {
       const sorted = [...lastFrameTimes].sort((a, b) => a - b);
       return { dpr, nodes: nodes.length, links: links.length, frameMsP50: sorted[Math.floor(sorted.length / 2)] ?? null, frameMsP95: sorted[Math.floor(sorted.length * 0.95)] ?? null, k: transform.k };

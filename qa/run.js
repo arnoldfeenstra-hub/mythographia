@@ -12,6 +12,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
 const BASE = process.env.QA_URL || 'http://localhost:4173/';
 const OUT = new URL('./screenshots/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
+const STORY = new Set(['event', 'group', 'object']); // drawn as diamonds, not selectable as people
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
@@ -36,7 +37,7 @@ page.on('requestfailed', (r) => {
 });
 
 const t0 = Date.now();
-await page.goto(BASE, { waitUntil: 'networkidle' });
+await page.goto(BASE, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__myth?.index, null, { timeout: 30000 });
 check('app boots and loads /api/graph', true, `${Date.now() - t0} ms`);
 
@@ -83,7 +84,7 @@ async function measureInteraction(label) {
 await measureInteraction('core web');
 
 // Search flies to a node and selects it.
-const target = data.nodes.filter((n) => n.type !== 'event').sort((a, b) => a.title.localeCompare(b.title))[Math.floor(data.nodes.length / 3)];
+const target = data.nodes.filter((n) => !STORY.has(n.type)).sort((a, b) => a.title.localeCompare(b.title))[Math.floor(data.nodes.length / 3)];
 await page.fill('#search', target.title.slice(0, Math.min(target.title.length, 14)));
 await page.waitForSelector('#search-results:not([hidden]) li');
 const firstHit = await page.locator('#search-results li').first().getAttribute('data-id');
@@ -126,7 +127,7 @@ await measureInteraction('full web');
 
 // Six degrees: several random pairs, compared with the independent BFS.
 await page.click('button[data-view="path"]');
-const people = data.nodes.filter((n) => n.type !== 'event');
+const people = data.nodes.filter((n) => !STORY.has(n.type));
 let pathOk = 0;
 let tried = 0;
 for (let i = 0; tried < 5 && i < 40; i++) {
@@ -177,13 +178,57 @@ await sleep(1500);
 check('play advances the scrubber', Number(await page.inputValue('#scrub')) < tstats.maxGen);
 await page.click('#play');
 
+// Every node is drawn in its family's colour. (Unclassified nodes once inherited
+// whatever colour was painted before them.)
+const colours = await page.evaluate(() => {
+  const css = getComputedStyle(document.documentElement);
+  const { index, graph } = window.__myth;
+  const wrong = graph.visibleIds().filter((id) => graph.colorOf(id) !== css.getPropertyValue(`--${window.__myth.familyOf(index.byId.get(id))}`).trim());
+  return { wrong: wrong.length, all: graph.visibleIds().length };
+});
+check('every node is drawn in its family colour', colours.wrong === 0, `${colours.wrong} of ${colours.all} wrong`);
+
+// Portrait URLs reach the browser exactly as Commons gave them.
+await page.click('button[data-view="graph"]');
+const accented = data.nodes.find((n) => /%/.test(n.image?.thumb ?? ''));
+if (accented) {
+  const poster = await page.evaluate((id) => window.__myth.posterOf(id), accented.id);
+  check('hover portrait URL is not re-encoded', !/%25/.test(poster) && /%/.test(poster), accented.title);
+}
+
+// Back retraces a wander.
+const [first, second] = data.nodes.filter((n) => adj.get(n.id).size > 8).slice(0, 2);
+const visit = async (n) => {
+  await page.fill('#search', n.title);
+  await page.locator(`#search-results li[data-id="${n.id}"]`).click();
+  await sleep(300);
+};
+await visit(first);
+await visit(second);
+const heading = await page.title();
+await page.goBack();
+await sleep(400);
+check('Back returns to the previous figure', (await page.evaluate(() => window.__myth.state().selected)) === first.id, `${second.title} → ${first.title}`);
+check('page title names the figure', heading.endsWith('· Mythographia') && heading.length > 14, heading);
+
+// A search result is shown even when its family is filtered out.
+await page.keyboard.press('Escape');
+const god = data.nodes.find((n) => n.type === 'olympian');
+await page.click('#legend button[data-fam="divine"]');
+await sleep(200);
+const gone = await page.evaluate((id) => !window.__myth.graph.onStage(id), god.id);
+await visit(god);
+check('search reveals a filtered-out family', gone && await page.evaluate((id) => window.__myth.graph.onStage(id), god.id), god.title);
+const ties = await page.evaluate((id) => window.__myth.graph.hiddenTies(id), god.id);
+check('arriving by search brings the whole neighbourhood', ties === 0, `${adj.get(god.id).size} ties on stage`);
+
 // Language toggle: interface strings switch; content is Dutch Wikipedia's own
 // text where the node has a Dutch article, otherwise the English text marked as such.
 await page.click('button[data-view="graph"]');
 const withNl = data.nodes.find((n) => n.i18n?.nl?.extract);
 const probe = withNl ?? data.nodes[0];
 await page.evaluate((id) => { location.hash = `#graph/${id}`; }, probe.id);
-await page.reload({ waitUntil: 'networkidle' });
+await page.reload({ waitUntil: 'load' });
 await page.waitForFunction(() => window.__myth?.index);
 await sleep(2200);
 await page.click('.lang-toggle button[data-lang="nl"]');
@@ -217,6 +262,8 @@ await page.setViewportSize({ width: 390, height: 844 });
 await sleep(1200);
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 check('no horizontal overflow at phone width', !overflow);
+const searchWidth = await page.evaluate(() => document.querySelector('#search').offsetWidth);
+check('search is usable at phone width', searchWidth > 200, `${searchWidth}px wide`);
 await shot(page, '10-mobile');
 
 check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));

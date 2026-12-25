@@ -16,8 +16,8 @@ export const SEEDS = [
   ...group('titan', [
     'Cronus', 'Rhea (mythology)', 'Oceanus', 'Tethys (mythology)', 'Hyperion (Titan)', 'Theia',
     'Coeus', 'Phoebe (Titaness)', 'Crius', 'Mnemosyne', 'Themis', 'Iapetus', 'Atlas (mythology)',
-    'Prometheus', 'Epimetheus', 'Menoetius', 'Metis (mythology)', 'Leto', 'Helios', 'Selene', 'Eos',
-    'Asteria (Titaness)', 'Dione (mythology)',
+    'Prometheus', 'Epimetheus', 'Metis (mythology)', 'Leto', 'Helios', 'Selene', 'Eos',
+    'Asteria (Titaness)', 'Dione (Titaness)',
   ]),
   ...group('olympian', [
     'Zeus', 'Hera', 'Poseidon', 'Demeter', 'Athena', 'Apollo', 'Artemis', 'Ares', 'Aphrodite',
@@ -27,7 +27,7 @@ export const SEEDS = [
     'Hades', 'Persephone', 'Hecate', 'Pan (god)', 'Nemesis', 'Iris (mythology)', 'Hebe (mythology)',
     'Eileithyia', 'Asclepius', 'Muses', 'Charites', 'Moirai', 'Erinyes', 'Nike (mythology)', 'Tyche',
     'Hypnos', 'Thanatos', 'Morpheus', 'Triton (mythology)', 'Amphitrite', 'Nereus', 'Thetis',
-    'Proteus', 'Harmonia (mythology)', 'Hesperides', 'Pleiades (Greek mythology)', 'Aeolus',
+    'Proteus', 'Harmonia (mythology)', 'Hesperides', 'Pleiades (Greek mythology)', 'Aeolus (son of Hippotes)',
     'Boreas', 'Zephyrus', 'Eris (mythology)', 'Styx', 'Priapus', 'Hygieia', 'Calliope', 'Clio',
     'Calypso (mythology)', 'Circe', 'Nereids', 'Oceanids', 'Horae', 'Castor and Pollux',
   ]),
@@ -57,14 +57,16 @@ export const SEEDS = [
     'Echidna (mythology)', 'Nemean lion', 'Ladon (mythology)', 'Python (mythology)', 'Centaur',
     'Chiron', 'Hecatoncheires', 'Giants (Greek mythology)', 'Stymphalian birds', 'Erymanthian boar',
     'Cretan Bull', 'Ceryneian Hind', 'Geryon', 'Orthrus', 'Talos', 'Graeae', 'Argus Panoptes',
-    'Colchian dragon', 'Calydonian boar', 'Chrysaor', 'Mares of Diomedes', 'Satyr',
+    'Chrysaor', 'Mares of Diomedes', 'Satyr',
   ]),
   ...group('event', [
-    'Titanomachy', 'Trojan War', 'Judgement of Paris', 'Labours of Hercules',
-    'Argonauts', 'Golden Fleece', 'Seven against Thebes', 'Epigoni', 'Trojan Horse',
-    "Pandora's box", 'Abduction of Persephone', 'Centauromachy', 'Amazonomachy', 'Golden apple', 'Sack of Troy', 'Returns from Troy',
-    'Choice of Heracles',
+    'Titanomachy', 'Trojan War', 'Judgement of Paris', 'Labours of Hercules', 'Seven against Thebes',
+    'Abduction of Persephone', 'Amazonomachy', 'Calydonian boar hunt', 'Returns from Troy', 'Choice of Heracles',
   ]),
+  // Bands of people and famous objects that whole stories turn on. They connect
+  // figures the way an event does, but are labelled as what they are.
+  ...group('group', ['Argonauts', 'Epigoni', 'Lapiths']),
+  ...group('object', ['Golden Fleece', 'Trojan Horse', "Pandora's box", 'Golden apple']),
 ];
 // Events are happenings inside the myths. Literary works (Iliad, Theogony, …)
 // are deliberately not nodes: their composition dates would mix two timelines.

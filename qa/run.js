@@ -94,12 +94,13 @@ const st = await page.evaluate(() => window.__myth.state());
 check('search selects the chosen node', st.selected === firstHit, firstHit);
 const shownName = await page.evaluate((id) => window.__myth.index.byId.get(id).name, firstHit);
 check('detail panel opens with title', await page.locator('#detail h2').textContent() === shownName, shownName);
-const onScreen = await page.evaluate((id) => {
+const offCentre = await page.evaluate((id) => {
   const p = window.__myth.graph.screenPos(id);
   const c = document.querySelector('#graph-canvas').getBoundingClientRect();
-  return p && p[0] > 0 && p[1] > 0 && p[0] < c.width && p[1] < c.height;
+  const free = c.width - (document.querySelector('#detail').offsetWidth + 16); // left of the panel
+  return Math.hypot(p[0] - free / 2, p[1] - c.height / 2);
 }, firstHit);
-check('search flies the camera to the node', onScreen);
+check('search flies the camera to the node and keeps it centred', offCentre < 40, `${Math.round(offCentre)}px off centre`);
 await shot(page, '02-search-focus');
 
 // Hover card

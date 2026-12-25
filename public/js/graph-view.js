@@ -149,6 +149,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
   const zoom = d3
     .zoom()
     .scaleExtent([0.12, 7])
+    .on('start', (ev) => { if (ev.sourceEvent) flight = null; })
     .on('zoom', (ev) => {
       transform = ev.transform;
       dirty = true;
@@ -159,21 +160,42 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     const cx = insetLeft + (width - insetRight - insetLeft) / 2;
     return d3.zoomIdentity.translate(cx - x * k, (height - insetBottom) / 2 - y * k).scale(k);
   }
+  // The layout is often still moving when the camera sets off (arriving at a
+  // figure brings its neighbours on stage), so the camera aims at where things
+  // are now, every frame, and stays with them until the layout rests. Any pan,
+  // zoom or drag by the reader takes over at once.
+  let flight = null; // { aim: () => [x, y, k] | null, from: [x, y, viewWidth], start, duration }
+  function fly(aim, duration) {
+    if (!aim()) return;
+    const [x, y] = transform.invert([insetLeft + (width - insetRight - insetLeft) / 2, (height - insetBottom) / 2]);
+    flight = { aim, from: [x, y, width / transform.k], start: performance.now(), duration: ms(duration) };
+  }
+  function steer(now) {
+    const target = flight.aim();
+    if (!target) { flight = null; return; }
+    const [x1, y1, k1] = target;
+    const t = flight.duration ? Math.min(1, Math.max(0, now - flight.start) / flight.duration) : 1;
+    const [x, y, w] = t < 1 ? d3.interpolateZoom(flight.from, [x1, y1, width / k1])(d3.easeCubicInOut(t)) : [x1, y1, width / k1];
+    if (t === 1 && sim.alpha() < sim.alphaMin()) flight = null;
+    sel.call(zoom.transform, centreTransform(x, y, width / w));
+  }
+
   function flyTo(id, { k, duration = 1000 } = {}) {
-    const n = simNodes.get(id);
-    if (!n) return;
     const scale = k ?? Math.max(transform.k, 1.5);
-    sel.transition('camera').duration(ms(duration)).ease(d3.easeCubicInOut).call(zoom.transform, centreTransform(n.x, n.y, scale));
+    fly(() => {
+      const n = simNodes.get(id);
+      return n?.onStage ? [n.x, n.y, scale] : null;
+    }, duration);
   }
   function fitTo(ids, { duration = 1000, pad = 80, maxK = 2.4 } = {}) {
-    const pts = ids.map((id) => simNodes.get(id)).filter((n) => n && n.onStage);
-    if (!pts.length) return;
-    const [x0, x1] = d3.extent(pts, (n) => n.x);
-    const [y0, y1] = d3.extent(pts, (n) => n.y);
-    const w = Math.max(1, x1 - x0);
-    const h = Math.max(1, y1 - y0);
-    const k = Math.min(maxK, (width - insetLeft - insetRight - pad * 2) / w, (height - insetBottom - pad * 2) / h);
-    sel.transition('camera').duration(ms(duration)).ease(d3.easeCubicInOut).call(zoom.transform, centreTransform((x0 + x1) / 2, (y0 + y1) / 2, k));
+    fly(() => {
+      const pts = ids.map((id) => simNodes.get(id)).filter((n) => n?.onStage);
+      if (!pts.length) return null;
+      const [x0, x1] = d3.extent(pts, (n) => n.x);
+      const [y0, y1] = d3.extent(pts, (n) => n.y);
+      const k = Math.min(maxK, (width - insetLeft - insetRight - pad * 2) / Math.max(1, x1 - x0), (height - insetBottom - pad * 2) / Math.max(1, y1 - y0));
+      return [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(0.12, k)];
+    }, duration);
   }
   function fitAll(duration = 900) {
     fitTo(nodes.map((n) => n.id), { duration, pad: 40, maxK: 1.6 });
@@ -194,6 +216,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
       return n;
     })
     .on('start', (ev) => {
+      flight = null;
       dragMoved = false;
       canvas.classList.add('dragging');
       sim.alphaTarget(0.25).restart();
@@ -242,7 +265,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
     const rect = canvas.getBoundingClientRect();
     const n = nodeAt(ev.clientX - rect.left, ev.clientY - rect.top);
     if (n) onExpand?.(n.id);
-    else sel.transition('camera').duration(ms(500)).call(zoom.scaleBy, 1.8, [ev.clientX - rect.left, ev.clientY - rect.top]);
+    else { flight = null; sel.transition('camera').duration(ms(500)).call(zoom.scaleBy, 1.8, [ev.clientX - rect.left, ev.clientY - rect.top]); }
   });
 
   // ---- rendering ---------------------------------------------------------------
@@ -563,6 +586,7 @@ export function createGraphView({ canvas, index, onHover, onSelect, onExpand }) 
   function frame(now) {
     const t0 = performance.now();
     let animating = false;
+    if (flight && width && height) steer(now);
     const drew = dirty;
     adapt(now, drew);
     if (drew) {

@@ -18,10 +18,10 @@ Every bio, image, date, relationship and fun fact comes from **English Wikipedia
 | Bio | Lead section of the article, plain text (`prop=extracts&exintro`) |
 | Short description | Wikipedia's short description |
 | Fun fact | The opening sentences of a named section (Etymology, Epithets, Iconography, …), read from the article's wikitext. Links and markup are converted to their visible text; a sentence containing any other template is skipped rather than patched. Credited to its section. |
-| Image | First **public-domain or CC0** file in the article (infobox first). Artist, date and file page from Commons `extmetadata`. Other licences are skipped. |
-| Parent / consort / sibling | Infobox parameters (`parents`, `children`, `consort`, `siblings`, …) |
+| Image | First **public-domain or CC0** picture among: the article's lead or infobox image, inline images whose caption or file name names the figure, and the lead image on the German, French, Italian or Spanish Wikipedia. Maps, charts and family trees are skipped. Artist, date and file page from Commons `extmetadata`; a photo's timestamp is not shown as an artwork's date. |
+| Parent / consort / sibling | Infobox parameters (`parents`, `children`, `consort`, `siblings`, …). Without parents in an infobox, the article's "Children of X" categories. |
 | Appears in | An event's lead section links to the figure, or the figure's lead links to the event |
-| Linked with | Two articles whose lead sections link to each other |
+| Linked with | Two articles whose lead sections link to each other. A figure with no other tie uses the links in its own lead. |
 | Generation (timeline) | *Derived*: a least-squares fit of the parent (+1 generation), consort/sibling (same generation) and event links above. Myth has no calendar, so the axis is relative. Figures outside the main family network stay **unplaced**; nothing is guessed. |
 
 **English / Dutch.** The EN/NL toggle switches the interface language. Dutch *content* is Dutch
@@ -31,13 +31,15 @@ says so and shows the English text. Only the interface strings in `public/js/i18
 hand-translated.
 
 The curated seed list (`ingest/seeds.js`) holds only article titles and a curatorial group.
-One-hop expansion adds infobox family members, typed from Wikipedia's own short description.
+One-hop expansion adds the infobox family members named most often, typed from Wikipedia's own short
+description, or its categories when the description does not say. If neither does, the figure is shown
+as *Unclassified*. Pages about a name shared by several people, Roman counterparts, and authors are left out.
 Every node stores its revision ID, and the detail card links to that exact revision
 (CC BY-SA 4.0 attribution).
 
 **Colour:** 8 hues cannot be told apart once they're scattered across a graph. The palette was
 validated all-pairs for colour-vision deficiency, and only 3 hues pass. So colour carries the
-family (Gods, Mortals, Monsters), events are ink diamonds, and the subtype (Titan, Olympian,
+family (Gods, Mortals, Monsters), stories (events, bands and famous objects) are ink diamonds, and the subtype (Titan, Olympian,
 Hero, …) is always shown in text.
 
 ## Setup
@@ -52,7 +54,7 @@ Put the Neon connection string in `.env.local` as
 
 ```sh
 npm run db:schema          # create tables
-npm run ingest             # fetch from Wikipedia + Commons, write to Neon (about 5 minutes)
+npm run ingest             # fetch from Wikipedia + Commons, write to Neon (an hour or more when Wikipedia throttles; it resumes from a cache)
 npm run ingest -- --out graph.json   # also write the graph JSON
 npm run dev                # http://localhost:4173, reads /api/graph from Neon
 ```
@@ -76,7 +78,8 @@ sets `DATABASE_URL` on the project. All database access, including the ingest's 
 `db:schema`, goes over Neon's HTTPS driver (`@neondatabase/serverless`), so it works where port
 5432 is closed. The ingest replaces the previous snapshot in a single transaction. For the workflow, add the
 repository secrets `MYTHGRAPH_DATABASE_URL`, `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. `api/graph.js` reads Neon
-over HTTP (`@neondatabase/serverless`) and is CDN-cached for an hour.
+over HTTP (`@neondatabase/serverless`) and is cached at the edge for a day. A deploy clears that
+cache, so redeploy after an ingest to show new data at once.
 
 ## Tests and QA
 

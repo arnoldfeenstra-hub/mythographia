@@ -26,7 +26,7 @@ const writeDb = !args.includes('--no-db');
 const force = args.includes('--force'); // replace the database even if the graph shrank a lot
 const MAX_EXPANSION = 220;
 // Wikipedias asked for a lead image when the English article has no free one.
-const IMAGE_WIKIS = ['de', 'fr', 'it', 'es', 'el', 'nl'];
+const IMAGE_WIKIS = ['de', 'fr', 'it', 'es'];
 
 const report = {
   missing: [], disambiguation: [], duplicates: [], redirected: [], nameIndexes: [], expanded: [], overCap: [],
@@ -52,7 +52,7 @@ log(`  ${nodes.size} resolved; missing ${report.missing.length}, disambiguation 
 
 // 2. Wikitext (infobox, lead links, image candidates) ---------------------
 async function fetchWikitext(titles) {
-  const { pages } = await queryTitles(titles, { prop: 'revisions', rvprop: 'content|ids', rvslots: 'main' }, 10);
+  const { pages } = await queryTitles(titles, { prop: 'revisions', rvprop: 'content|ids', rvslots: 'main' });
   for (const p of pages.values()) {
     const n = nodes.get(p.title);
     const rev = p.revisions?.[0];
@@ -216,7 +216,7 @@ async function checkFiles(files) {
   }
 }
 const candidates = new Map([...nodes.values()].map((n) => [n.title, [...new Set(
-  [isPicture(n.pageimage) ? n.pageimage : null, infoboxImage(n.wikitext || ''), ...inlineImagesOf(n.wikitext || '', n.title).slice(0, 10)].filter(Boolean),
+  [isPicture(n.pageimage) ? n.pageimage : null, infoboxImage(n.wikitext || '')].filter(Boolean),
 )]]));
 await checkFiles([...candidates.values()].flat());
 const pickImages = () => {
@@ -224,6 +224,9 @@ const pickImages = () => {
   return titles.filter((t) => !nodes.get(t).image);
 };
 let without = pickImages();
+for (const t of without) candidates.get(t).push(...inlineImagesOf(nodes.get(t).wikitext || '', t).slice(0, 8));
+await checkFiles(without.flatMap((t) => candidates.get(t)));
+without = pickImages();
 log(`  ${titles.length - without.length}/${titles.length} from the English article`);
 for (const wiki of IMAGE_WIKIS) {
   const links = await queryTitles(without, { prop: 'langlinks', lllang: wiki, lllimit: 'max' });
@@ -255,7 +258,7 @@ for (const p of ll.pages.values()) {
 }
 const nlTitles = [...new Set(nlOf.values())];
 const nlEx = await queryTitles(nlTitles, { prop: 'extracts|description', exintro: '1', explaintext: '1', exlimit: '20' }, 20, 'nl');
-const nlWt = await queryTitles(nlTitles, { prop: 'revisions', rvprop: 'content|ids', rvslots: 'main' }, 10, 'nl');
+const nlWt = await queryTitles(nlTitles, { prop: 'revisions', rvprop: 'content|ids', rvslots: 'main' }, 50, 'nl');
 for (const [enTitle, nlTitle] of nlOf) {
   const p = nlEx.pages.get(nlEx.resolved.get(nlTitle) ?? nlTitle);
   if (!p || p.missing) continue;

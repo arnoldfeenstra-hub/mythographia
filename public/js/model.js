@@ -30,15 +30,6 @@ export const NODE_TYPES = {
 
 export const familyOf = (node) => NODE_TYPES[node.type]?.family ?? 'other';
 
-// rel: how the edge reads from s to t.
-export const RELATIONS = {
-  parent: { forward: 'parent of', backward: 'child of', family: true },
-  consort: { forward: 'consort of', backward: 'consort of', family: true },
-  sibling: { forward: 'sibling of', backward: 'sibling of', family: true },
-  participant: { forward: 'appears in', backward: 'features', family: false },
-  associated: { forward: 'linked with', backward: 'linked with', family: false },
-};
-
 export function buildIndex(data) {
   const byId = new Map();
   const adj = new Map();
@@ -55,12 +46,6 @@ export function buildIndex(data) {
   }
   const degree = new Map([...adj].map(([id, list]) => [id, new Set(list.map((x) => x.id)).size]));
   return { byId, adj, edges, degree, nodes: data.nodes };
-}
-
-export function relationLabel(step) {
-  const r = RELATIONS[step.rel];
-  if (!r) return step.rel;
-  return step.dir === 1 ? r.forward : r.backward;
 }
 
 // Unweighted shortest path (BFS). Returns [{id, via}] where via describes the
@@ -101,10 +86,6 @@ function unwind(prev, to) {
 
 function cmp(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-export function neighbours(index, id) {
-  return new Set((index.adj.get(id) || []).map((x) => x.id));
 }
 
 // Relative mythic chronology.

@@ -33,7 +33,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120 # Wikipedia throttles shared runners; the ingest waits it out
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,6 +44,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+      # Answered Wikipedia requests survive a failed run, so a rerun resumes.
+      - uses: actions/cache@v4
+        if: inputs.ingest
+        with:
+          path: ingest/.cache
+          key: wikipedia-${{ github.run_id }}
+          restore-keys: wikipedia-
 
       - name: Ingest Wikipedia -> Neon
         if: inputs.ingest
@@ -68,7 +76,8 @@ jobs:
       - name: Live QA (Playwright)
         if: inputs.deploy
         env:
-          QA_URL: ${{ steps.deploy.outputs.url }}/
+          # The public address: per-deployment URLs sit behind Vercel's login.
+          QA_URL: https://mythographia-sigma.vercel.app/
         run: |
           npm install --no-save playwright@1.56.1
           npx playwright install --with-deps chromium

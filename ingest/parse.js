@@ -186,33 +186,6 @@ export function artworkDate(text) {
 // "Unknown artistUnknown artist": the visible and the hidden copy, run together.
 export const undouble = (text) => text?.replace(/^(.{3,}?)\s*\1$/s, '$1') ?? null;
 
-// Image files in order of appearance: infobox image first, then inline files.
-export function imageCandidates(wikitext) {
-  const text = stripRefs(wikitext);
-  const out = [];
-  const box = parseInfobox(text);
-  if (box) {
-    for (const k of ['image', 'image1', 'img']) {
-      const v = box.params[k];
-      if (v) {
-        const m = v.match(/^(?:\[\[)?(?:File|Image):\s*([^|\]]+)/i);
-        out.push(normalizeFile(m ? m[1] : v.split('|')[0]));
-      }
-    }
-  }
-  const re = /\[\[\s*(?:File|Image)\s*:\s*([^|\]]+)/gi;
-  let m;
-  while ((m = re.exec(text))) out.push(normalizeFile(m[1]));
-  const gallery = /<gallery[^>]*>([\s\S]*?)<\/gallery>/gi;
-  while ((m = gallery.exec(text))) {
-    for (const line of m[1].split('\n')) {
-      const f = line.split('|')[0].replace(/^\s*(File|Image)\s*:/i, '').trim();
-      if (f) out.push(normalizeFile(f));
-    }
-  }
-  return [...new Set(out.filter((f) => f && /\.(jpe?g|png|tiff?|webp)$/i.test(f)))];
-}
-
 function normalizeFile(name) {
   const t = normalizeTitle(name);
   return t ? `File:${t}` : null;
@@ -270,20 +243,6 @@ function truncate(s, n) {
   return s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s;
 }
 
-// Plaintext extract with "== Heading ==" markers (exsectionformat=wiki).
-export function sections(plaintext) {
-  const out = [];
-  const re = /^(={2,})\s*(.+?)\s*\1\s*$/gm;
-  let last = { heading: null, level: 1, start: 0 };
-  let m;
-  while ((m = re.exec(plaintext))) {
-    out.push({ ...last, text: plaintext.slice(last.start, m.index).trim() });
-    last = { heading: m[2], level: m[1].length, start: m.index + m[0].length };
-  }
-  out.push({ ...last, text: plaintext.slice(last.start).trim() });
-  return out.map(({ heading, level, text }) => ({ heading, level, text }));
-}
-
 const FACT_SECTIONS = [
   /^etymology$/i,
   /^names?( and etymology)?$/i,
@@ -297,35 +256,6 @@ const FACT_SECTIONS = [
   /^legacy/i,
   /^in (art|astronomy|popular culture|the arts)/i,
 ];
-
-// A "fun fact" is the opening of a named, non-lead section: verbatim sentences
-// from the article, attributed to their section. Never paraphrased.
-export function pickFunFact(plaintext) {
-  if (!plaintext) return null;
-  const secs = sections(plaintext).filter((s) => s.heading && s.text.length > 60);
-  for (const pattern of FACT_SECTIONS) {
-    const s = secs.find((x) => pattern.test(x.heading));
-    if (s) {
-      const text = firstSentences(s.text, 300);
-      if (text) return { text, section: s.heading };
-    }
-  }
-  return null;
-}
-
-export function firstSentences(text, maxLen) {
-  const para = text.split(/\n+/).find((p) => p.trim().length > 40);
-  if (!para) return null;
-  const sentences = para.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) || [para];
-  let out = '';
-  for (const s of sentences) {
-    if (out && (out + s).length > maxLen) break;
-    out += s;
-  }
-  out = out.trim();
-  if (out.length > maxLen) return null; // a single overlong sentence: skip rather than cut
-  return out || null;
-}
 
 export function slugify(title) {
   return title
@@ -392,8 +322,8 @@ export function isNameIndex(wikitext, description) {
 }
 
 // ---- fun facts from wikitext --------------------------------------------------
-// Same rule as pickFunFact (verbatim opening of a named section), but read from
-// the wikitext we already hold, so no per-page request is needed. Only markup
+// A "fun fact" is the verbatim opening of a named section, credited to it and
+// never paraphrased. It is read from the wikitext we already hold. Only markup
 // is converted: links become their visible text, inline-text templates such as
 // {{lang|grc|…}} become their text. Any other template would leave a gap, so a
 // sentence that contained one is never used.

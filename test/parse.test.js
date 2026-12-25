@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseInfobox, familyFromInfobox, extractLinks, leadSection, stripRefs, imageCandidates,
-  isPublicDomain, imageRecord, pickFunFact, firstSentences, typeFromDescription, normalizeTitle, slugify,
+  parseInfobox, familyFromInfobox, extractLinks, leadSection, stripRefs, infoboxImage,
+  isPublicDomain, imageRecord, typeFromDescription, normalizeTitle, slugify,
 } from '../ingest/parse.js';
 
 // Placeholder names only: these fixtures test wikitext syntax, not myth content.
@@ -53,8 +53,9 @@ test('lead links exclude namespaces and later sections', () => {
   assert.ok(!links.some((l) => /^(Category|File):/.test(l)));
 });
 
-test('image candidates keep order, drop svg', () => {
-  assert.deepEqual(imageCandidates(WT), ['File:Alpha vase.jpg', 'File:Second image.JPG', 'File:Gallery one.png']);
+test('infobox image is found', () => {
+  assert.equal(infoboxImage(WT), 'File:Alpha vase.jpg');
+  assert.equal(infoboxImage('{{Infobox deity|name=Alpha}}'), null);
 });
 
 test('only public domain / CC0 images pass', () => {
@@ -73,15 +74,6 @@ test('only public domain / CC0 images pass', () => {
   assert.equal(rec.artist, 'Some Painter');
   assert.equal(rec.thumb_url, 't');
   assert.equal(imageRecord({ title: 'File:Y.jpg', imageinfo: [{ extmetadata: { License: { value: 'cc-by-4.0' } } }] }), null);
-});
-
-test('fun fact is a verbatim opening of a named section', () => {
-  const text = 'Lead paragraph here that is long enough to count as text.\n\n== Etymology ==\nThe name derives from an old word meaning something. A second sentence follows here. A third one.\n\n== Other ==\nx';
-  const f = pickFunFact(text);
-  assert.equal(f.section, 'Etymology');
-  assert.ok(text.includes(f.text));
-  assert.equal(pickFunFact('Only a lead, no sections at all.'), null);
-  assert.equal(firstSentences('x'.repeat(400), 300), null, 'never cuts a sentence');
 });
 
 test('expansion typing requires a Greek-myth description', () => {
@@ -148,4 +140,58 @@ test('poets and historians are not myth figures', () => {
   assert.equal(typeFromDescription('Ancient Greek epic poet'), null);
   assert.equal(typeFromDescription('Greek historian'), null);
   assert.equal(typeFromDescription('Nymph in Greek mythology'), 'deity');
+});
+
+import {
+  isNameIndex, typeFromCategories, parentsFromCategories, inlineImagesOf, isPicture, artworkDate, undouble,
+} from '../ingest/parse.js';
+
+test('name-index pages are recognised; a page with an infobox has one subject', () => {
+  assert.equal(isNameIndex('Alpha may refer to…\n{{Greek myth index}}', 'Name in Greek mythology'), true);
+  assert.equal(isNameIndex('…\n{{Greek mythology index|Alpha}}', null), true);
+  assert.equal(isNameIndex('No template here', 'Individuals in Greek mythology'), true);
+  assert.equal(isNameIndex('{{Infobox deity|name=Alpha}} …{{Greek myth index}}', 'Greek mythological figures'), false);
+  assert.equal(isNameIndex('Alpha was a nymph.', 'Nymph in Greek mythology'), false);
+});
+
+test('categories give a type, but not when they are about someone else', () => {
+  const cat = (...c) => c.map((x) => `[[Category:${x}]]`).join('\n');
+  assert.equal(typeFromCategories(cat('Oceanids', 'Women in Greek mythology')), 'deity');
+  assert.equal(typeFromCategories(cat('Kings in Greek mythology')), 'mortal');
+  assert.equal(typeFromCategories(cat('Greek mythological heroes', 'Princes in Greek mythology')), 'hero');
+  assert.equal(typeFromCategories(cat('Monsters in Greek mythology')), 'creature');
+  assert.equal(typeFromCategories(cat('Mortal women of Zeus', 'Consorts of Greek gods', 'Deeds of gods')), null);
+  assert.deepEqual(parentsFromCategories(cat('Children of Alpha (mythology)', 'Sons of Beta', 'Kings of Gamma')), ['Alpha (mythology)', 'Beta']);
+});
+
+test('an inline image counts only when its name or caption names the figure', () => {
+  const wt = `[[File:Vase 12.jpg|thumb|[[Gamma (mythology)|Gamma]] and '''Alpha''' at a feast]]
+[[File:Other scene.jpg|thumb|Gamma alone]]
+<gallery>
+File:Alpha relief.png|A relief
+File:Unrelated.jpg|Delta
+</gallery>`;
+  assert.deepEqual(inlineImagesOf(wt, 'Alpha (mythology)'), ['File:Vase 12.jpg', 'File:Alpha relief.png']);
+});
+
+test('maps, family trees and charts are not portraits', () => {
+  assert.equal(isPicture('File:Alpha Map.jpg'), false);
+  assert.equal(isPicture('File:Beta & Gamma Family Tree (English).jpg'), false);
+  assert.equal(isPicture('File:Icon.svg'), false);
+  assert.equal(isPicture('File:Mapplethorpe Alpha.jpg'), true);
+});
+
+test('photo timestamps are not artwork dates', () => {
+  for (const d of ['2018-10-14 21:14:38', '2006-03-05', '14 July 2007', 'July 14, 2007', 'Taken on 3 May 2010']) assert.equal(artworkDate(d), null, d);
+  for (const d of ['1635', 'circa 480 BC', '1889–1890', '17th century']) assert.equal(artworkDate(d), d);
+  assert.equal(undouble('Unknown artistUnknown artist'), 'Unknown artist');
+  assert.equal(undouble('Peter Paul Rubens'), 'Peter Paul Rubens');
+});
+
+test('Roman counterparts are left out, Greco-Roman figures stay', () => {
+  assert.equal(typeFromDescription('King of the gods in ancient Roman religion and mythology'), null);
+  assert.equal(typeFromDescription('Figure in Greco-Roman mythology'), 'figure');
+  assert.equal(typeFromDescription('Muse of comedy in Greek mythology'), 'deity');
+  assert.equal(typeFromDescription('One of the Fates of Greek mythology'), 'deity');
+  assert.equal(typeFromDescription('Harpy in Greek mythology'), 'creature');
 });

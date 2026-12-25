@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIndex, shortestPath, computeChronology, relationLabel, tidyExtract, familyOf, FAMILIES, NODE_TYPES } from '../public/js/model.js';
+import { buildIndex, shortestPath, computeChronology, tidyExtract, familyOf, FAMILIES, NODE_TYPES } from '../public/js/model.js';
 
 const g = {
   nodes: ['a', 'b', 'c', 'd', 'e', 'x', 'lonely', 'iso1', 'iso2'].map((id) => ({ id, title: id })),
@@ -22,7 +22,7 @@ test('shortestPath finds a minimal path with edge directions', () => {
   assert.deepEqual(p.map((s) => s.id), ['a', 'e', 'd']);
   const q = shortestPath(idx, 'c', 'a');
   assert.deepEqual(q.map((s) => s.id), ['c', 'b', 'a']);
-  assert.equal(relationLabel(q[1].via), 'child of');
+  assert.deepEqual([q[1].via.rel, q[1].via.dir], ['parent', -1]);
 });
 
 test('shortestPath respects excluded relations and unreachable pairs', () => {

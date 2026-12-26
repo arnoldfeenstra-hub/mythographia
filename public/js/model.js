@@ -102,7 +102,7 @@ export function computeChronology(nodes, edges, { iterations = 800 } = {}) {
   const links = []; // the weight is shared by both ends, so it can be raised later
   const add = (a, b, offset, w) => {
     // constraint: g[a] ≈ g[b] + offset
-    const link = { w, descent: offset > 0, child: a, parent: b };
+    const link = { w, gap: offset > 0 ? 0.3 : null, child: a, parent: b };
     links.push(link);
     cons.get(a).push({ other: b, offset, link });
     cons.get(b).push({ other: a, offset: -offset, link });
@@ -135,6 +135,20 @@ export function computeChronology(nodes, edges, { iterations = 800 } = {}) {
   const result = new Map(ids.map((id) => [id, null]));
   if (!best || best.length < 2) return result;
 
+  // A mortal without recorded parents is placed by descendants alone, and a long
+  // line (Tros to Hector) can reach back past the first beings. Those came first:
+  // a rule that weighs next to nothing until it is broken.
+  const placed = new Set(best);
+  const child = new Set(edges.filter((e) => e.rel === 'parent').map((e) => e.t));
+  const roots = (types) => nodes.filter((n) => types.includes(n.type) && !child.has(n.id) && placed.has(n.id));
+  for (const first of roots(['primordial'])) {
+    for (const m of roots(['mortal', 'hero'])) {
+      add(m.id, first.id, 1.3, 1e-6);
+      links.at(-1).gap = 1;
+      links.at(-1).floor = true;
+    }
+  }
+
   // Initialise by BFS so Gauss-Seidel starts near a solution.
   const g = new Map([[best[0], 0]]);
   const queue = [best[0]];
@@ -166,12 +180,11 @@ export function computeChronology(nodes, edges, { iterations = 800 } = {}) {
   // child level with its parent. Sources may disagree on how far apart two
   // figures are, but never on which came first: pull those pairs harder until
   // every child stands clearly after its parent, or the sources contradict.
-  const placed = new Set(best);
-  const descents = links.filter((l) => l.descent && placed.has(l.child));
+  const descents = links.filter((l) => l.gap && placed.has(l.child));
   for (let round = 0; round < 60; round++) {
-    const wrong = descents.filter((l) => g.get(l.child) - g.get(l.parent) < 0.3);
+    const wrong = descents.filter((l) => g.get(l.child) - g.get(l.parent) < l.gap - 1e-9);
     if (!wrong.length) break;
-    for (const l of wrong) l.w *= 1.6;
+    for (const l of wrong) l.w = l.floor ? Math.max(l.w * 1.6, 0.05) : l.w * 1.6;
     relax(60);
   }
   const min = Math.min(...best.map((id) => g.get(id)));

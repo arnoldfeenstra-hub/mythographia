@@ -15,7 +15,7 @@ import {
   imageRecord, funFactFromWikitext, slugify, typeFromDescription, typeFromCategories, parentsFromCategories,
   isNameIndex, namesFigure, normalizeTitle,
 } from './parse.js';
-import { NOT_PICTURED, PICTURED, SEEDS } from './seeds.js';
+import { NOT_PICTURED, PICTURED, SEEDS, WRONG_LINKS } from './seeds.js';
 import { computeChronology, familyOf } from '../public/js/model.js';
 import { databaseUrl } from '../lib/env.js';
 import { toApiGraph } from '../lib/graph.js';
@@ -149,6 +149,7 @@ log('Building edges…');
 const edgeMap = new Map();
 const addEdge = (s, t, rel, provenance) => {
   if (!s || !t || s === t) return;
+  if (WRONG_LINKS.some((pair) => pair.includes(s) && pair.includes(t))) return;
   // consort/sibling are symmetric: store once, ordered
   if (rel === 'consort' || rel === 'sibling' || rel === 'associated') [s, t] = s < t ? [s, t] : [t, s];
   const key = `${s}\u0000${t}\u0000${rel}`;
@@ -294,7 +295,7 @@ log(`  ${titles.length - report.nlMissing.length}/${titles.length} have a Dutch 
 // 9. Relative chronology ----------------------------------------------------
 const idOf = new Map(titles.map((t) => [t, slugify(t)]));
 const edges = [...edgeMap.values()].map((e) => ({ ...e, s: idOf.get(e.s), t: idOf.get(e.t) }));
-const chronoNodes = titles.map((t) => ({ id: idOf.get(t) }));
+const chronoNodes = titles.map((t) => ({ id: idOf.get(t), type: nodes.get(t).type }));
 const generation = computeChronology(chronoNodes, edges);
 
 const graph = {

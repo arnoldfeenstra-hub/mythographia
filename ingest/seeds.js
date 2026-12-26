@@ -84,3 +84,8 @@ export const PICTURED = {
   Melicertes: ['File:Palaemon chevauchant un dauphin, mosaique greco-romaine, 5ème siècle avant JC, Musée d\'archéologie, Antakya.JPG'],
   'Labours of Hercules': ["File:Antonio del Pollaiolo - Ercole e l'Idra e Ercole e Anteo - Google Art Project.jpg"],
 };
+
+// Infobox links that lead to a namesake: [article, wrongly linked article].
+export const WRONG_LINKS = [
+  ['Capys (son of Assaracus)', 'Themis'], // means Themiste, daughter of Ilus, not the Titaness
+];

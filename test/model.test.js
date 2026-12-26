@@ -66,3 +66,14 @@ test('a god with children in many generations still precedes every one of them',
   const gen = computeChronology(nodes, edges);
   for (const e of edges) if (e.rel === 'parent') assert.ok(gen.get(e.t) > gen.get(e.s), `${e.s} before ${e.t}`);
 });
+
+test('no mortal line reaches back past the first beings', () => {
+  const line = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'];
+  const nodes = [{ id: 'first', type: 'primordial' }, { id: 'god', type: 'deity' }, ...line.map((id) => ({ id, type: 'mortal' })), { id: 'far', type: 'mortal' }, { id: 'away', type: 'mortal' }];
+  const edges = [['first', 'god'], ['god', 'm6'], ...line.slice(1).map((id, i) => [line[i], id]), ['far', 'away']].map(([s, t]) => ({ s, t, rel: 'parent' }));
+  const gen = computeChronology(nodes, edges);
+  assert.equal(gen.get('first'), 0);
+  assert.ok(gen.get('m1') >= 1, `m1 at ${gen.get('m1')}`);
+  for (const e of edges.slice(0, -1)) assert.ok(gen.get(e.t) > gen.get(e.s), `${e.s} before ${e.t}`);
+  assert.equal(gen.get('far'), null, 'the rule does not place the unconnected');
+});

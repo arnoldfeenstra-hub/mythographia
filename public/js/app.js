@@ -202,13 +202,16 @@ function renderDetail(id) {
       </div>
       <p class="src">${t('source', { link: srcLink, wiki: escapeHtml(t(`wiki.${c.lang}`)), rev })}</p>
     </div>`;
-  // A portrait that will not load (after one more try) takes its frame with it.
+  // Wikimedia turns requests away when they come fast ("try again in 10 s").
+  // Try twice more, unseen; a portrait that never loads takes its frame with it.
   const picture = detail.querySelector('figure img');
+  const waits = [2500, 11000];
   picture?.addEventListener('error', () => {
-    if (picture.dataset.retried) { picture.closest('figure').hidden = true; return; }
-    picture.dataset.retried = '1';
-    setTimeout(() => { picture.src = img.thumb; }, 2500);
+    if (!waits.length) { picture.closest('figure').hidden = true; return; }
+    picture.style.visibility = 'hidden';
+    setTimeout(() => { picture.src = img.thumb; }, waits.shift());
   });
+  picture?.addEventListener('load', () => { picture.style.visibility = ''; });
   detail.hidden = false;
   detail.scrollTop = 0;
   const wide = window.innerWidth > 760;

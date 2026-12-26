@@ -24,7 +24,9 @@ const args = process.argv.slice(2);
 const outPath = args.includes('--out') ? args[args.indexOf('--out') + 1] : null;
 const writeDb = !args.includes('--no-db');
 const force = args.includes('--force'); // replace the database even if the graph shrank a lot
-const MAX_EXPANSION = 220;
+// A safety limit, not a selection: ties in rank are cut alphabetically, which once
+// dropped Lachesis and Phobos but kept lesser names. Keep it above what is eligible.
+const MAX_EXPANSION = 400;
 // Wikipedias asked for a lead image when the English article has no free one.
 const IMAGE_WIKIS = ['de', 'fr', 'it', 'es'];
 

@@ -67,6 +67,8 @@ export const SEEDS = [
   // figures the way an event does, but are labelled as what they are.
   ...group('group', ['Argonauts', 'Epigoni', 'Lapiths']),
   ...group('object', ['Golden Fleece', 'Trojan Horse', "Pandora's box", 'Golden apple']),
+  // Family of the above that the infoboxes or descriptions do not lead to.
+  ...group('mortal', ['Ino (mythology)']),
 ];
 // Events are happenings inside the myths. Literary works (Iliad, Theogony, …)
 // are deliberately not nodes: their composition dates would mix two timelines.
@@ -78,5 +80,7 @@ export const NOT_PICTURED = {
 
 // The reverse: right picture, but named in a language the check cannot match.
 export const PICTURED = {
+  // The mosaic uses the name he had as a god.
+  Melicertes: ['File:Palaemon chevauchant un dauphin, mosaique greco-romaine, 5ème siècle avant JC, Musée d\'archéologie, Antakya.JPG'],
   'Labours of Hercules': ["File:Antonio del Pollaiolo - Ercole e l'Idra e Ercole e Anteo - Google Art Project.jpg"],
 };

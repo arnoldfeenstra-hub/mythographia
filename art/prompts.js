@@ -36,9 +36,10 @@ const WORLDS = {
   levant: 'The setting is the eastern Mediterranean in the Bronze Age: fringed and brightly dyed robes, cedar, mud brick and pale stone.',
   egypt: 'The setting is ancient Egypt: pleated white linen, broad beaded collar, reeds and palms.',
   italy: 'The setting is Italy before its cities: marsh, oak woods, thatched huts, plain wool.',
-  sea: 'There is only sea, rock and weather: nothing built, no ship, no modern coastline.',
+  sea: 'Apart from what is described above there is only sea, rock and weather, and clothing of plain, undyed cloth.',
   bare: 'There are no people, animals or buildings anywhere in the picture.',
-  sky: 'There is almost no scenery: only sky, light and air, and clothing of plain, undyed cloth.',
+  sky: 'Apart from what is described above there is only sky, light and air, and clothing of plain, undyed cloth.',
+  room: 'The room is ancient, bare and simple: plaster, stone, wool and linen, nothing decorative.',
 };
 const FINISH = {
   portrait: 'It must look like a real photograph of a living being: natural skin with pores and flaws, real hair, woven cloth, fine film grain, and no glow or magic effects. Keep the face in the upper half and near the middle of the frame, so the picture still reads when it is cropped to a small circle.',

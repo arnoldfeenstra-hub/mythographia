@@ -162,6 +162,28 @@ export function inlineImagesOf(wikitext, name) {
   return [...new Set(out)];
 }
 
+// Does a file name or description name this figure? Spelling varies by language
+// and transliteration (Kallirrhoë, Kallirhoe; Hygieia, Hygeia), so compare folded
+// words and allow one letter's difference in long names. Short ones must match:
+// Perses is not Perseus.
+export function namesFigure(text, names) {
+  const fold = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/k/g, 'c').replace(/ae|oe/g, 'e').replace(/(\p{L})\1/gu, '$1');
+  const words = fold(text).split(/[^\p{L}]+/u).filter(Boolean);
+  return names.some((name) => {
+    const wanted = fold(name.replace(/\s*\([^()]*\)\s*$/, '')).split(/[^\p{L}]+/u).filter((w) => w.length > 3);
+    return wanted.length > 0 && wanted.every((w) => words.some((x) => x === w || (w.length > 6 && nearly(x, w))));
+  });
+}
+
+// True when one inserted, dropped or changed letter turns a into b.
+function nearly(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i);
+}
+
 export function infoboxImage(wikitext) {
   const box = parseInfobox(wikitext);
   for (const k of ['image', 'image1', 'img']) {
@@ -180,6 +202,8 @@ export function artworkDate(text) {
   if (!text) return null;
   if (/^\s*(taken on|photo)/i.test(text) || /\b(19|20)\d\d-\d\d-\d\d\b/.test(text)) return null;
   if (/^\s*\d{1,2}(st|nd|rd|th)?\s+(of\s+)?[A-Z][a-z]+,?\s+(19|20)\d\d\b/.test(text) || /^\s*[A-Z][a-z]+\s+\d{1,2},?\s+(19|20)\d\d\b/.test(text)) return null;
+  // A bare recent year or month is the photo's too: nothing this old was made in 2007.
+  if (/^\s*(199\d|20\d\d)(-\d\d)?\s*$/.test(text) || /^\s*(undated|unknown( date)?)\s*$/i.test(text)) return null;
   return text;
 }
 
@@ -194,6 +218,8 @@ function normalizeFile(name) {
 export function stripHtml(html) {
   if (!html) return null;
   const text = String(html)
+    // Commons hides machine-readable copies in the markup: "1884<div style="display: none;">date QS:P571,…".
+    .replace(/<(div|span)\b[^>]*display:\s*none[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
@@ -232,6 +258,7 @@ export function imageRecord(page) {
     date_text: truncate(artworkDate(undouble(stripHtml(md.DateTimeOriginal?.value))), 80),
     license: stripHtml(md.LicenseShortName?.value) || 'Public domain',
     credit: truncate(stripHtml(md.Credit?.value), 200),
+    about: [page.title, stripHtml(md.ObjectName?.value), stripHtml(md.ImageDescription?.value)].filter(Boolean).join(' '),
     object_name: truncate(stripHtml(md.ObjectName?.value) || stripHtml(md.ImageDescription?.value), 200),
     width: info.width,
     height: info.height,

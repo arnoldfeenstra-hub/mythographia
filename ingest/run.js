@@ -13,9 +13,9 @@ import { queryTitles } from './wiki.js';
 import {
   parseInfobox, familyFromInfobox, leadSection, stripRefs, extractLinks, infoboxImage, inlineImagesOf, isPicture,
   imageRecord, funFactFromWikitext, slugify, typeFromDescription, typeFromCategories, parentsFromCategories,
-  isNameIndex, normalizeTitle,
+  isNameIndex, namesFigure, normalizeTitle,
 } from './parse.js';
-import { SEEDS } from './seeds.js';
+import { NOT_PICTURED, SEEDS } from './seeds.js';
 import { computeChronology, familyOf } from '../public/js/model.js';
 import { databaseUrl } from '../lib/env.js';
 import { toApiGraph } from '../lib/graph.js';
@@ -30,7 +30,7 @@ const IMAGE_WIKIS = ['de', 'fr', 'it', 'es'];
 
 const report = {
   missing: [], disambiguation: [], duplicates: [], redirected: [], nameIndexes: [], expanded: [], overCap: [],
-  skippedExpansion: 0, linkedOneWay: [], isolated: [], noImage: [],
+  skippedExpansion: 0, linkedOneWay: [], isolated: [], noImage: [], imageOfSomeoneElse: [],
 };
 const log = (...a) => console.log(...a);
 
@@ -199,7 +199,8 @@ for (const [title, links] of leadLinks) {
 log(`  ${edgeMap.size} edges; ${report.isolated.length} figures without any connection`);
 
 // 8. Images: the article's lead image, then inline images that name the figure,
-//    then the lead image other Wikipedias use. Public domain or CC0 only.
+//    then the lead image other Wikipedias use, if it names the figure too: that
+//    lead may well show a parent or an old manuscript. Public domain or CC0 only.
 log('Checking image licences on Commons…');
 const fileRecord = new Map(); // file -> record, or null when unusable
 async function checkFiles(files) {
@@ -233,16 +234,28 @@ for (const wiki of IMAGE_WIKIS) {
   const local = new Map(); // local title -> English title
   for (const p of links.pages.values()) if (p.langlinks?.[0]) local.set(p.langlinks[0].title, p.title);
   const leads = await queryTitles([...local.keys()], { prop: 'pageimages', piprop: 'name', pilimit: '50', pilicense: 'any' }, 50, wiki);
+  const found = [];
   for (const [localTitle, english] of local) {
     const file = leads.pages.get(leads.resolved.get(localTitle))?.pageimage;
     const f = file ? `File:${normalizeTitle(file)}` : null;
-    if (isPicture(f)) candidates.get(english)?.push(f);
+    if (isPicture(f)) found.push({ f, english, names: [english, localTitle] });
   }
-  await checkFiles(without.flatMap((t) => candidates.get(t)));
+  await checkFiles(found.map((x) => x.f));
+  for (const { f, english, names } of found) {
+    const record = fileRecord.get(f);
+    if (!record) continue;
+    if (!NOT_PICTURED[english]?.includes(f) && namesFigure(record.about, names)) candidates.get(english).push(f);
+    else report.imageOfSomeoneElse.push(`${english}: ${f} (${wiki})`);
+  }
   const before = without.length;
   without = pickImages();
   log(`  ${wiki}: +${before - without.length}`);
 }
+// Last pass for those still without: every other picture in the article that names
+// the figure. (The first few on a long page can all be unfree photographs.)
+for (const t of without) candidates.get(t).push(...inlineImagesOf(nodes.get(t).wikitext || '', t).slice(8, 48));
+await checkFiles(without.flatMap((t) => candidates.get(t)));
+without = pickImages();
 report.noImage = without;
 log(`  ${titles.length - without.length}/${titles.length} nodes have a public-domain image`);
 

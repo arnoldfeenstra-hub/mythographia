@@ -98,11 +98,14 @@ function cmp(a, b) {
 // leave everything else unplaced (null) rather than guess.
 export function computeChronology(nodes, edges, { iterations = 800 } = {}) {
   const ids = nodes.map((n) => n.id);
-  const cons = new Map(ids.map((id) => [id, []])); // id -> [{other, offset, w}]
+  const cons = new Map(ids.map((id) => [id, []])); // id -> [{other, offset, link}]
+  const links = []; // the weight is shared by both ends, so it can be raised later
   const add = (a, b, offset, w) => {
     // constraint: g[a] ≈ g[b] + offset
-    cons.get(a).push({ other: b, offset, w });
-    cons.get(b).push({ other: a, offset: -offset, w });
+    const link = { w, descent: offset > 0, child: a, parent: b };
+    links.push(link);
+    cons.get(a).push({ other: b, offset, link });
+    cons.get(b).push({ other: a, offset: -offset, link });
   };
   for (const e of edges) {
     if (!cons.has(e.s) || !cons.has(e.t) || e.s === e.t) continue;
@@ -144,16 +147,32 @@ export function computeChronology(nodes, edges, { iterations = 800 } = {}) {
       }
     }
   }
-  for (let it = 0; it < iterations; it++) {
-    for (const id of best) {
-      let num = 0;
-      let den = 0;
-      for (const c of cons.get(id)) {
-        num += c.w * (g.get(c.other) + c.offset);
-        den += c.w;
+  const relax = (rounds) => {
+    for (let it = 0; it < rounds; it++) {
+      for (const id of best) {
+        let num = 0;
+        let den = 0;
+        for (const c of cons.get(id)) {
+          num += c.link.w * (g.get(c.other) + c.offset);
+          den += c.link.w;
+        }
+        g.set(id, num / den);
       }
-      g.set(id, num / den);
     }
+  };
+  relax(iterations);
+
+  // Gods have children across many generations, so the compromise can put a
+  // child level with its parent. Sources may disagree on how far apart two
+  // figures are, but never on which came first: pull those pairs harder until
+  // every child stands clearly after its parent, or the sources contradict.
+  const placed = new Set(best);
+  const descents = links.filter((l) => l.descent && placed.has(l.child));
+  for (let round = 0; round < 60; round++) {
+    const wrong = descents.filter((l) => g.get(l.child) - g.get(l.parent) < 0.3);
+    if (!wrong.length) break;
+    for (const l of wrong) l.w *= 1.6;
+    relax(60);
   }
   const min = Math.min(...best.map((id) => g.get(id)));
   for (const id of best) result.set(id, Math.round((g.get(id) - min) * 10) / 10);

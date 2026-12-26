@@ -70,3 +70,8 @@ export const SEEDS = [
 ];
 // Events are happenings inside the myths. Literary works (Iliad, Theogony, …)
 // are deliberately not nodes: their composition dates would mix two timelines.
+
+// Pictures whose description names the figure without showing them.
+export const NOT_PICTURED = {
+  Harmonia: ['File:Polynices Eriphyle Louvre G442.jpg'], // only her necklace
+};

@@ -143,7 +143,7 @@ test('poets and historians are not myth figures', () => {
 });
 
 import {
-  isNameIndex, typeFromCategories, parentsFromCategories, inlineImagesOf, isPicture, artworkDate, undouble,
+  isNameIndex, typeFromCategories, parentsFromCategories, inlineImagesOf, isPicture, artworkDate, undouble, stripHtml, namesFigure,
 } from '../ingest/parse.js';
 
 test('name-index pages are recognised; a page with an infobox has one subject', () => {
@@ -184,6 +184,8 @@ test('maps, family trees and charts are not portraits', () => {
 test('photo timestamps are not artwork dates', () => {
   for (const d of ['2018-10-14 21:14:38', '2006-03-05', '14 July 2007', 'July 14, 2007', 'Taken on 3 May 2010']) assert.equal(artworkDate(d), null, d);
   for (const d of ['1635', 'circa 480 BC', '1889–1890', '17th century']) assert.equal(artworkDate(d), d);
+  for (const d of ['2007', '2010-06', 'undated']) assert.equal(artworkDate(d), null, d);
+  assert.equal(artworkDate('1925'), '1925');
   assert.equal(undouble('Unknown artistUnknown artist'), 'Unknown artist');
   assert.equal(undouble('Peter Paul Rubens'), 'Peter Paul Rubens');
 });
@@ -194,4 +196,19 @@ test('Roman counterparts are left out, Greco-Roman figures stay', () => {
   assert.equal(typeFromDescription('Muse of comedy in Greek mythology'), 'deity');
   assert.equal(typeFromDescription('One of the Fates of Greek mythology'), 'deity');
   assert.equal(typeFromDescription('Harpy in Greek mythology'), 'creature');
+});
+
+test('hidden machine-readable copies on Commons never reach the reader', () => {
+  assert.equal(stripHtml('1884<div style="display: none;">date QS:P571,+1884-00-00T00:00:00Z/9</div>'), '1884');
+  assert.equal(stripHtml('(Archaic Greece<span style="display:none">era QS:P2348,Q271834</span>)'), '(Archaic Greece)');
+  assert.equal(stripHtml('<div style="display:inline-block"><i>Caresses</i></div>'), 'Caresses');
+});
+
+test('a picture borrowed from another Wikipedia has to name the figure', () => {
+  assert.ok(namesFigure('File:20180918Kallirhoe Schwetzingen1.jpg', ['Callirhoe (Oceanid)', 'Kallirrhoë (Okeanide)']));
+  assert.ok(namesFigure('File:Hygeia Musei Capitolini MC1099.jpg', ['Hygieia']));
+  assert.ok(namesFigure('Pandora Offers the Jar to Epimetheus.', ['Epimetheus']));
+  assert.ok(!namesFigure('Marble head of the Cyclops Polyphemos', ['Arges (Cyclops)', 'Arges']));
+  assert.ok(!namesFigure('Hesiod, Theogony (lines 566-586), Venice', ['Ate (mythology)', 'Ate']));
+  assert.ok(!namesFigure('Perseus and Andromeda', ['Perses (son of Crius)']));
 });

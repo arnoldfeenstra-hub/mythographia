@@ -55,3 +55,14 @@ test('tidyExtract repairs punctuation left by dropped pronunciations, never word
 test('every node type belongs to a known family', () => {
   for (const type of Object.keys(NODE_TYPES)) assert.ok(FAMILIES[familyOf({ type })], type);
 });
+
+test('a god with children in many generations still precedes every one of them', () => {
+  const nodes = ['god', 'early', 'e2', 'e3', 'e4', 'late', 'wife', 'w1', 'w2', 'w3'].map((id) => ({ id }));
+  const edges = [
+    ['god', 'early'], ['early', 'e2'], ['e2', 'e3'], ['e3', 'e4'],
+    ['w1', 'w2'], ['w2', 'w3'], ['w3', 'wife'], ['e4', 'w1'], ['god', 'late'], ['wife', 'late'],
+  ].map(([s, t]) => ({ s, t, rel: 'parent' }));
+  edges.push({ s: 'god', t: 'wife', rel: 'consort' });
+  const gen = computeChronology(nodes, edges);
+  for (const e of edges) if (e.rel === 'parent') assert.ok(gen.get(e.t) > gen.get(e.s), `${e.s} before ${e.t}`);
+});

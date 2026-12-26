@@ -15,7 +15,7 @@ import {
   imageRecord, funFactFromWikitext, slugify, typeFromDescription, typeFromCategories, parentsFromCategories,
   isNameIndex, namesFigure, normalizeTitle,
 } from './parse.js';
-import { NOT_PICTURED, SEEDS } from './seeds.js';
+import { NOT_PICTURED, PICTURED, SEEDS } from './seeds.js';
 import { computeChronology, familyOf } from '../public/js/model.js';
 import { databaseUrl } from '../lib/env.js';
 import { toApiGraph } from '../lib/graph.js';
@@ -244,7 +244,8 @@ for (const wiki of IMAGE_WIKIS) {
   for (const { f, english, names } of found) {
     const record = fileRecord.get(f);
     if (!record) continue;
-    if (!NOT_PICTURED[english]?.includes(f) && namesFigure(record.about, names)) candidates.get(english).push(f);
+    const shown = PICTURED[english]?.includes(f) || (!NOT_PICTURED[english]?.includes(f) && namesFigure(record.about, names));
+    if (shown) candidates.get(english).push(f);
     else report.imageOfSomeoneElse.push(`${english}: ${f} (${wiki})`);
   }
   const before = without.length;

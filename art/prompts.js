@@ -37,6 +37,7 @@ const WORLDS = {
   egypt: 'The setting is ancient Egypt: pleated white linen, broad beaded collar, reeds and palms.',
   italy: 'The setting is Italy before its cities: marsh, oak woods, thatched huts, plain wool.',
   sea: 'There is only sea, rock and weather: nothing built, no ship, no modern coastline.',
+  bare: 'There are no people, animals or buildings anywhere in the picture.',
   sky: 'There is almost no scenery: only sky, light and air, and clothing of plain, undyed cloth.',
 };
 const FINISH = {

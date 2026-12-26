@@ -75,3 +75,8 @@ export const SEEDS = [
 export const NOT_PICTURED = {
   Harmonia: ['File:Polynices Eriphyle Louvre G442.jpg'], // only her necklace
 };
+
+// The reverse: right picture, but named in a language the check cannot match.
+export const PICTURED = {
+  'Labours of Hercules': ["File:Antonio del Pollaiolo - Ercole e l'Idra e Ercole e Anteo - Google Art Project.jpg"],
+};
